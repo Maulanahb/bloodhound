@@ -25,6 +25,27 @@ trap cleanup EXIT
 
 rm -f /tmp/bh-pwn
 
+# Derive independently failing cases without changing the checked-in fixtures.
+cp -R "$fixtures_dir" "$work/fixtures"
+fixtures_dir="$work/fixtures"
+python3 - "$fixtures_dir" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+clean = (root / "clean-dark.html").read_text(encoding="utf-8")
+
+def variant(name, element, style):
+    page = clean.replace("</main>", element + "</main>").replace("</style>", style + "</style>")
+    (root / (name + ".html")).write_text(page, encoding="utf-8")
+
+variant("mobile", '<p id="price">Price</p>',
+        "@media (max-width: 480px) { #price { color: #eee; background: #fff; } }")
+variant("dark", '<div id="wide"></div>',
+        "@media (prefers-color-scheme: dark) { #wide { width: 1800px; height: 42px; } }")
+(root / "language.html").write_text(clean.replace('<html lang="en">', '<html>'), encoding="utf-8")
+(root / "date.html").write_text(clean.replace("Clean Dark Mode Fixture", "2026-01-01T00:00:00Z"), encoding="utf-8")
+PY
+
 # Start local static fixture server on ephemeral port
 python3 - "$fixtures_dir" "$work/port.txt" <<'PY' &
 import http.server, functools, os, sys

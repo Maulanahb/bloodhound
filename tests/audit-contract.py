@@ -1,6 +1,8 @@
 """Check the audit contract against the local server from run-tests.sh."""
 from copy import deepcopy
 import json
+import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -87,3 +89,70 @@ assert bundle["warningCount"] == len(report["warnings"]) == len(groups) == 7
 observations(passes[2])[0]["kind"] = "unrecognized"
 assert merge(passes) is None
 print("PASS: shared report grouping, status, note identity and validation")
+
+def audit(page, name, strict=True, shots=False, shell="sh", env=None):
+    path = work / name
+    url = f"{base_url}/{page}.html"
+    if shell == "sh":
+        cmd = ["sh", str(scripts / "audit.sh"), "--sarif", "--settle-ms", "200"]
+        if strict:
+            cmd.append("--fail-on-warnings")
+        if not shots:
+            cmd.append("--no-screenshots")
+        cmd.extend([url, str(path)])
+    else:
+        cmd = [shell, "-NoProfile", "-File", str(scripts / "audit.ps1"),
+               "-Url", url, "-OutDir", str(path), "-Sarif", "-SettleMs", "200"]
+        if strict:
+            cmd.append("-FailOnWarnings")
+        if not shots:
+            cmd.append("-NoScreenshots")
+    run = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    assert (path / "report.json").exists(), (page, run.stderr, run.stdout)
+    report = json.loads((path / "report.json").read_text(encoding="utf-8"))
+    sarif = json.loads((path / "report.sarif").read_text(encoding="utf-8"))
+    assert not list(path.glob(".audit-merge*"))
+    return run.returncode, report, sarif["runs"][0], run.stdout
+
+
+cases = {
+    "mobile": ("BH016", ["mobile-light"]),
+    "dark": ("BH014", ["desktop-dark"]),
+    "language": ("BH006", ["desktop-light", "desktop-dark", "mobile-light"]),
+}
+for page, (rule, ids) in cases.items():
+    for strict in (True, False):
+        rc, report, sarif, summary = audit(page, page, strict=strict)
+        assert rc == int(strict) and report["ok"] is True, (page, rc, summary)
+        assert len(report["findings"]) == len(report["warnings"]) == len(sarif["results"]) == 1
+        finding, result = report["findings"][0], sarif["results"][0]
+        assert result["ruleId"] == finding["ruleId"] == rule
+        assert result["properties"]["passes"] == finding["passes"] == ids
+        assert finding["message"] in summary and report["screenshots"] == []
+        if page == "mobile":
+            assert report["a11y"]["contrast"]["totalFailCount"] == 0
+            assert report["coverage"]["passes"][2]["contrast"]["failCount"] == 1
+        if page == "dark":
+            assert finding["evidence"]["overflowPx"] > 0
+print("PASS: audit strict/default gates, single-pass regressions and deduplication")
+
+# Inject failures at the CLI boundary after a success in the same output directory.
+shim = work / "blood-browser"
+shim.write_text("""#!/bin/sh
+case "$FAULT:$1:$*" in
+  mobile:render:*390x844*) echo '{"data":{}}'; exit 0 ;;
+  png:render:*390x844*) echo '{"data":{"screenshot":{"base64":"bad"}}}'; exit 0 ;;
+  count:eval:*warningCount*) exit 5 ;;
+  report:eval:*__AUDIT.report*) echo null; exit 0 ;;
+esac
+exec "$REAL_BROWSER" "$@"
+""", encoding="utf-8")
+shim.chmod(0o700)
+for fault in ("mobile", "png", "count", "report"):
+    env = dict(os.environ, REAL_BROWSER=shutil.which("blood-browser"), FAULT=fault,
+               PATH=str(work) + os.pathsep + os.environ["PATH"])
+    assert audit("clean-dark", "stale")[0] == 0
+    rc, fatal, sarif, _ = audit("clean-dark", "stale", shots=(fault == "png"), env=env)
+    assert rc == 6 and fatal["ok"] is False and fatal["exitCode"] == 6, (fault, rc, fatal)
+    assert [r["ruleId"] for r in sarif["results"]] == ["BH000"]
+print("PASS: audit failures replace stale success artifacts")
