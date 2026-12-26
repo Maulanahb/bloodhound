@@ -426,32 +426,50 @@
     failures
   };
   const contrastMode = prefersDark ? "dark" : "light";
+  const missingAltSamples = missingAlt.slice(0, 5).map((i) => i.getAttribute("src") || "(no src)");
+  const brokenImageSamples = brokenImages.slice(0, 5).map((i) => i.getAttribute("src") || "(no src)");
+  const emptyLinkSamples = emptyLinks.slice(0, 5).map(labelFor);
+  const skippedLevelSamples = skippedLevels.slice(0, 5);
+  const smallTapTargetSamples = smallTapTargets.slice(0, 5);
 
-  const warnings = [];
-  if (botSignals.length > 0) warnings.push("Possible anti-bot/challenge page: " + botSignals.join(", "));
-  if (!title) warnings.push("Missing <title>");
-  else if (title.length > 65) warnings.push("Long <title> (" + title.length + " chars)");
-  if (!description) warnings.push("Missing meta description");
-  if (robots.toLowerCase().includes("noindex")) warnings.push("SEO trap: meta robots contains noindex (" + robots + ")");
-  if (!lang) warnings.push("Missing <html lang>");
-  if (!viewportMeta) warnings.push("Missing meta viewport");
-  if (h1s.length === 0) warnings.push("Missing <h1>");
-  if (h1s.length > 1) warnings.push("Multiple <h1> tags (" + h1s.length + ")");
-  if (skippedLevels.length > 0) warnings.push("Skipped heading levels: " + skippedLevels.slice(0, 3).join(", "));
-  if (missingAlt.length > 0) warnings.push(missingAlt.length + " image(s) missing alt");
-  if (brokenImages.length > 0) warnings.push(brokenImages.length + " broken image(s) (naturalWidth=0)");
-  if (unlabeledButtons.length > 0) warnings.push(unlabeledButtons.length + " unlabeled button(s)");
-  if (unlabeledInputs.length > 0) warnings.push(unlabeledInputs.length + " unlabeled form input(s)");
-  if (emptyLinks.length > 0) warnings.push(emptyLinks.length + " empty/placeholder link(s)");
-  if (overflowPx > 0) warnings.push("Horizontal overflow +" + overflowPx + "px at " + innerWidth + "px viewport");
-  if (smallTapTargets.length > 0) warnings.push(smallTapTargets.length + " mobile tap target(s) under 24x24px");
+  const observations = [];
+  const emit = (ruleId, kind, message, count, samples, extra = {}) => {
+    observations.push({
+      ruleId,
+      kind,
+      message,
+      evidence: { count, samples: Array.isArray(samples) ? samples.slice(0, 5) : [], ...extra }
+    });
+  };
+  if (botSignals.length > 0) emit("BH002", "challenge", "Possible anti-bot/challenge page: " + botSignals.join(", "), botSignals.length, botSignals);
+  if (!title) emit("BH003", "title-missing", "Missing <title>", 1, []);
+  else if (title.length > 65) emit("BH003", "title-long", "Long <title> (" + title.length + " chars)", 1, [title.length]);
+  if (!description) emit("BH004", "description-missing", "Missing meta description", 1, []);
+  if (robots.toLowerCase().includes("noindex")) emit("BH005", "noindex", "SEO trap: meta robots contains noindex (" + robots + ")", 1, [robots]);
+  if (!lang) emit("BH006", "lang-missing", "Missing <html lang>", 1, []);
+  if (!viewportMeta) emit("BH007", "viewport-missing", "Missing meta viewport", 1, []);
+  if (h1s.length === 0) emit("BH008", "h1-missing", "Missing <h1>", 1, []);
+  if (h1s.length > 1) emit("BH008", "h1-multiple", "Multiple <h1> tags (" + h1s.length + ")", h1s.length, [h1s.length]);
+  if (skippedLevels.length > 0) emit("BH008", "heading-skip", "Skipped heading levels: " + skippedLevels.slice(0, 3).join(", "), skippedLevels.length, skippedLevelSamples);
+  if (missingAlt.length > 0) emit("BH009", "alt-missing", missingAlt.length + " image(s) missing alt", missingAlt.length, missingAltSamples);
+  if (brokenImages.length > 0) emit("BH010", "image-broken", brokenImages.length + " broken image(s) (naturalWidth=0)", brokenImages.length, brokenImageSamples);
+  if (unlabeledButtons.length > 0) emit("BH011", "button-name", unlabeledButtons.length + " unlabeled button(s)", unlabeledButtons.length, unlabeledButtonSamples);
+  if (unlabeledInputs.length > 0) emit("BH012", "input-name", unlabeledInputs.length + " unlabeled form input(s)", unlabeledInputs.length, unlabeledInputSamples);
+  if (emptyLinks.length > 0) emit("BH013", "link-name-or-href", emptyLinks.length + " empty/placeholder link(s)", emptyLinks.length, emptyLinkSamples);
+  if (overflowPx > 0) emit("BH014", "overflow", "Horizontal overflow +" + overflowPx + "px at " + innerWidth + "px viewport", 1, overflowOffenders, { overflowPx, innerWidth });
+  if (smallTapTargets.length > 0) emit("BH015", "tap-size", smallTapTargets.length + " mobile tap target(s) under 24x24px", smallTapTargets.length, smallTapTargetSamples);
   if (contrast.failCount > 0) {
-    warnings.push(
+    emit(
+      "BH016",
+      "contrast-" + contrastMode,
       "Low color contrast (" + contrastMode + "): " + contrast.failCount
       + " text element(s) below WCAG AA (lowest " + contrast.lowestRatio.toFixed(2)
-      + ":1 on " + contrast.failures[0].selector + ")"
+      + ":1 on " + contrast.failures[0].selector + ")",
+      contrast.failCount,
+      contrast.failures.slice(0, 5).map((f) => ({ selector: f.selector, ratio: f.ratio, required: f.required }))
     );
   }
+  const warnings = observations.map((o) => o.message);
 
   return {
     seo: {
@@ -471,7 +489,7 @@
       h1Count: h1s.length,
       h1Text: h1s[0] ? (h1s[0].textContent || "").trim().slice(0, 80) : "",
       totalHeadings: headings.length,
-      skippedLevels: skippedLevels.slice(0, 5)
+      skippedLevels: skippedLevelSamples
     },
     landmarks: {
       hasMain: !!q("main, [role='main']"),
@@ -482,9 +500,9 @@
     a11y: {
       totalImages: imgs.length,
       missingAltCount: missingAlt.length,
-      missingAltSamples: missingAlt.slice(0, 5).map((i) => i.getAttribute("src") || "(no src)"),
+      missingAltSamples,
       brokenImagesCount: brokenImages.length,
-      brokenImageSamples: brokenImages.slice(0, 5).map((i) => i.getAttribute("src") || "(no src)"),
+      brokenImageSamples,
       unlabeledButtonsCount: unlabeledButtons.length,
       unlabeledButtonSamples,
       unlabeledInputsCount: unlabeledInputs.length,
@@ -492,7 +510,7 @@
       totalLinks: links.length,
       emptyLinksCount: emptyLinks.length,
       smallTapTargetsCount: smallTapTargets.length,
-      smallTapTargetSamples: smallTapTargets.slice(0, 5),
+      smallTapTargetSamples,
       contrast
     },
     layout: {
@@ -503,6 +521,7 @@
     },
     theme,
     botSignals,
-    warnings
+    warnings,
+    observations
   };
 })()

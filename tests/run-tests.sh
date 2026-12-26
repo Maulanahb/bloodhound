@@ -471,5 +471,6 @@ else
   fail_msg "S19 threshold equality" "expected 6.25% to pass"
 fi
 
+python3 "$repo_dir/tests/audit-contract.py" "$base_url" "$work"
 echo "=== Summary: $passed passed, $failed failed ==="
 [ "$failed" -eq 0 ]
