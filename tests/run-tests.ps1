@@ -173,11 +173,9 @@ if ($cmd -eq "eval") {
   $harnessArg = $Rest[$Rest.Count - 1]
   $harnessPath = ([Uri]$harnessArg).LocalPath
   $html = [IO.File]::ReadAllText($harnessPath, [Text.Encoding]::UTF8)
-  $regions = @()
-  if ($html -match '<script id="ignore-cfg" type="application/json">(.*?)</script>') {
-    $parsed = $Matches[1] | ConvertFrom-Json
-    if ($null -ne $parsed) { $regions = @($parsed) }
-  }
+  if ($html -notmatch '<script id="cfg" type="application/json">(.*?)</script>') { exit 6 }
+  $cfg = $Matches[1] | ConvertFrom-Json
+  $regions = @($cfg.ignore)
   $w = 100; $h = 100; $total = $w * $h
   $mode = if (Test-Path -LiteralPath (Join-Path $env:BH_MOCK_STATE "diff-mode.txt")) {
     [IO.File]::ReadAllText((Join-Path $env:BH_MOCK_STATE "diff-mode.txt")).Trim()
@@ -203,12 +201,13 @@ if ($cmd -eq "eval") {
   }
   if ($changed -gt 0) { $box = [ordered]@{ x = 10; y = 10; width = 20; height = 20 } }
   $compared = $total - $ignored
-  $pct = if ($compared -gt 0) { [math]::Round(($changed / $compared) * 100, 2) } else { 0 }
+  $pct = if ($compared -gt 0) { $changed * 100 / $compared } else { 0 }
   $out = [ordered]@{
     width = $w; height = $h; leftSize = "${w}x${h}"; rightSize = "${w}x${h}"; sizeMismatch = $false
     threshold = 10; totalPixels = $total; ignoredRegions = @($regions); ignoredPixels = $ignored
     comparedPixels = $compared; changedPixels = $changed; diffPercent = $pct; changedBox = $box
-    diffPngDataUrl = "data:image/png;base64,$pngB64"
+    exceeded = $cfg.failOver -ne "" -and $pct -gt [double]$cfg.failOver
+    _b64 = $pngB64
   }
   [Console]::Out.Write(($out | ConvertTo-Json -Depth 8 -Compress))
   exit 0
@@ -241,7 +240,14 @@ exit 2
   New-Item -ItemType Directory -Path $projDir -Force | Out-Null
   Set-Location -LiteralPath $projDir
   & $installPs1 -Project | Out-Null
-  $installed = (Test-Path -LiteralPath (Join-Path $projDir ".agents\skills\bloodhound\SKILL.md")) -and (Test-Path -LiteralPath (Join-Path $projDir ".claude\skills\bloodhound\SKILL.md"))
+  $installed = $true
+  foreach ($target in ".agents", ".claude") {
+    $skill = Join-Path $projDir "$target\skills\bloodhound"
+    if (-not (Test-Path -LiteralPath (Join-Path $skill "SKILL.md")) -or
+        -not (Test-Path -LiteralPath (Join-Path $skill "scripts\diff-pixels.js"))) {
+      $installed = $false
+    }
+  }
   & $installPs1 -Project -Uninstall | Out-Null
   $removed = (-not (Test-Path -LiteralPath (Join-Path $projDir ".agents\skills\bloodhound"))) -and (-not (Test-Path -LiteralPath (Join-Path $projDir ".claude\skills\bloodhound")))
   Set-Location -LiteralPath $origLocation

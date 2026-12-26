@@ -2,6 +2,12 @@
 
 All notable changes to **Bloodhound** are documented in this file.
 
+## Unreleased
+
+- Shell and PowerShell share the same pixel comparison. The CI gate and JSON report use the unrounded percentage of unmasked pixels.
+- Contrast checks continue past 150 eligible elements. Link checks resolve `aria-labelledby` and reject image-only links with empty alternatives.
+- Added regression cases and an optional benchmark comparing the same extraction in Blood Browser and Playwright.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

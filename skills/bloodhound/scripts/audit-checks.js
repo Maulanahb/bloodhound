@@ -15,35 +15,21 @@
   };
   const elText = (el) => {
     if (!el) return "";
-    const txt = (el.textContent || "").trim();
-    if (txt) return txt;
-    const aria = (el.getAttribute && (el.getAttribute("aria-label") || "").trim()) || "";
-    if (aria) return aria;
-    const imgAlt = el.querySelector ? el.querySelector("img[alt]") : null;
-    if (imgAlt) {
-      const alt = (imgAlt.getAttribute("alt") || "").trim();
+    const name = (el.getAttribute("aria-label") || "").trim() || (el.textContent || "").trim();
+    if (name) return name;
+    if (el.tagName.toUpperCase() === "IMG") return (el.getAttribute("alt") || "").trim();
+    for (const img of Array.from(el.querySelectorAll("img[alt]"))) {
+      const alt = img.getAttribute("alt").trim();
       if (alt) return alt;
     }
     return "";
   };
   const labelAccessibleText = (lbl) => {
-    if (!lbl) return "";
-    const aria = (lbl.getAttribute("aria-label") || "").trim();
-    if (aria) return aria;
     const clone = lbl.cloneNode(true);
-    if (clone.querySelectorAll) {
-      for (const ctrl of Array.from(clone.querySelectorAll("input, select, textarea"))) {
-        ctrl.remove();
-      }
+    for (const ctrl of Array.from(clone.querySelectorAll("input, select, textarea"))) {
+      ctrl.remove();
     }
-    const txt = (clone.textContent || "").trim();
-    if (txt) return txt;
-    const imgAlt = lbl.querySelector("img[alt]");
-    if (imgAlt) {
-      const alt = (imgAlt.getAttribute("alt") || "").trim();
-      if (alt) return alt;
-    }
-    return "";
+    return elText(clone);
   };
   const hasValidAriaLabelledBy = (el) => {
     const raw = (el.getAttribute("aria-labelledby") || "").trim();
@@ -56,6 +42,8 @@
     }
     return false;
   };
+  const hasAccessibleName = (el) =>
+    !!(elText(el) || hasValidAriaLabelledBy(el) || (el.getAttribute("title") || "").trim());
 
   /* Color parsing: fast rgb/rgba regex + memoized 1x1 canvas fallback for CSS Color 4 */
   const colorCache = new Map();
@@ -180,12 +168,7 @@
   });
 
   const buttons = qa("button, [role='button']");
-  const unlabeledButtons = buttons.filter((b) => {
-    const txt = elText(b);
-    const ariaBy = hasValidAriaLabelledBy(b);
-    const ttl = (b.getAttribute("title") || "").trim();
-    return !txt && !ariaBy && !ttl;
-  });
+  const unlabeledButtons = buttons.filter((b) => !hasAccessibleName(b));
   const unlabeledButtonSamples = unlabeledButtons.slice(0, 5).map(labelFor);
 
   const inputs = qa("input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='reset']), select, textarea");
@@ -209,11 +192,8 @@
   const links = qa("a");
   const emptyLinks = links.filter((a) => {
     const href = (a.getAttribute("href") || "").trim();
-    const txt = (a.textContent || "").trim();
-    const aria = (a.getAttribute("aria-label") || "").trim();
     const badHref = !href || href === "#" || href.toLowerCase().startsWith("javascript:");
-    const badText = !txt && !aria && !a.querySelector("img[alt]");
-    return badHref || badText;
+    return badHref || !hasAccessibleName(a);
   });
 
   const innerWidth = window.innerWidth || 0;
@@ -331,16 +311,26 @@
   let checkedCount = 0;
   let skippedCount = 0;
   let lowestRatio = null;
-  const allFailures = [];
+  let failCount = 0;
+  const failures = [];
   const docEl = document.documentElement;
+  const styleCache = new Map();
+  const styleOf = (node) => {
+    let cs = styleCache.get(node);
+    if (!cs) {
+      cs = getComputedStyle(node);
+      styleCache.set(node, cs);
+    }
+    return cs;
+  };
   const candidates = qa("body *");
-  for (let idx = 0; idx < candidates.length && checkedCount < 150; idx++) {
+  for (let idx = 0; idx < candidates.length; idx++) {
     const el = candidates[idx];
     const tag = el.tagName ? el.tagName.toUpperCase() : "";
     if (!tag || skipTags.has(tag)) continue;
     if (!hasDirectText(el)) continue;
     if (isDisabledControl(el)) continue;
-    const elStyle = getComputedStyle(el);
+    const elStyle = styleOf(el);
     const rect = el.getBoundingClientRect();
     if (isHiddenOrSrOnly(el, elStyle, rect)) continue;
     const bgClip = (elStyle.backgroundClip || elStyle.webkitBackgroundClip || "").toLowerCase();
@@ -355,11 +345,10 @@
     let indeterminate = false;
     let effectiveOpacity = 1;
     while (cur && cur.nodeType === 1) {
-      const cs = cur === el ? elStyle : getComputedStyle(cur);
+      const cs = cur === el ? elStyle : styleOf(cur);
       const op = parseFloat(cs.opacity);
       if (!isNaN(op)) effectiveOpacity *= Math.max(0, Math.min(1, op));
       if (effectiveOpacity <= 0.001) {
-        indeterminate = true;
         break;
       }
       const bgImg = (cs.backgroundImage || "none").trim().toLowerCase();
@@ -413,7 +402,9 @@
     checkedCount++;
     if (lowestRatio === null || ratio < lowestRatio) lowestRatio = ratio;
     if (ratio < required) {
-      allFailures.push({
+      failCount++;
+      if (failures.length === 5 && ratio >= failures[4].ratio) continue;
+      failures.push({
         selector: labelFor(el),
         text: (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40),
         ratio,
@@ -422,16 +413,17 @@
         fg: formatRgb(resolvedFg),
         bg: formatRgb(resolvedBg)
       });
+      failures.sort((a, b) => a.ratio - b.ratio);
+      if (failures.length > 5) failures.pop();
     }
   }
-  allFailures.sort((a, b) => a.ratio - b.ratio);
   const contrast = {
     pageRatio,
     checkedCount,
     skippedCount,
-    failCount: allFailures.length,
+    failCount,
     lowestRatio,
-    failures: allFailures.slice(0, 5)
+    failures
   };
   const contrastMode = prefersDark ? "dark" : "light";
 
