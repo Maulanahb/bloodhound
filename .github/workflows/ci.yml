@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache blood-browser v0.1.1
+        id: cache-bb
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bin/blood-browser
+          key: blood-browser-v0.1.1-linux-x86_64
+
+      - name: Install blood-browser v0.1.1
+        if: steps.cache-bb.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/v0.1.1/install.sh | sh -s -- --version v0.1.1 --prefix "$HOME/.local"
+
+      - name: Add blood-browser to PATH
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Ensure fonts and shellcheck are available
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-liberation fonts-noto-color-emoji shellcheck
+
+      - name: ShellCheck POSIX sh scripts
+        run: |
+          shellcheck -s sh install.sh skills/bloodhound/scripts/*.sh bench/bench.sh tests/run-tests.sh
+
+      - name: PowerShell AST syntax check
+        shell: pwsh
+        run: |
+          $files = @("install.ps1") + (Get-ChildItem -Path "skills/bloodhound/scripts/*.ps1" | ForEach-Object { $_.FullName })
+          $hadErrors = $false
+          foreach ($f in $files) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $f).Path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              $hadErrors = $true
+              Write-Error "Syntax errors in ${f}:"
+              foreach ($e in $errors) { Write-Error "  $($e.Message)" }
+            } else {
+              Write-Host "OK: $f"
+            }
+          }
+          if ($hadErrors) { exit 1 }
+
+      - name: Validate manifests, SKILL.md spec, version consistency, and relative links
+        run: |
+          python3 - <<'PY'
+          import json, os, re, pathlib
+
+          root = pathlib.Path(".")
+          p1 = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
+          p2 = json.loads((root / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+          m  = json.loads((root / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+          skill_text = (root / "skills/bloodhound/SKILL.md").read_text(encoding="utf-8")
+
+          fm_match = re.match(r"^---\n(.*?)\n---\n", skill_text, re.S)
+          assert fm_match, "Missing YAML frontmatter in SKILL.md"
+          fm = fm_match.group(1)
+
+          ver_m = re.search(r'^\s*version:\s*"([^"]+)"\s*$', fm, re.M)
+          assert ver_m, "Missing metadata.version in SKILL.md"
+          skill_ver = ver_m.group(1)
+
+          versions = {
+              "plugin.json": p1["version"],
+              ".claude-plugin/plugin.json": p2["version"],
+              ".claude-plugin/marketplace.json": m["plugins"][0]["version"],
+              "skills/bloodhound/SKILL.md": skill_ver,
+          }
+          assert len(set(versions.values())) == 1, f"Version mismatch: {versions}"
+          print("Versions OK:", versions)
+
+          # agentskills.io allowed-tools must be a space-separated string, not a YAML list
+          at_m = re.search(r"^allowed-tools:\s*(.+)$", fm, re.M)
+          assert at_m, "Missing allowed-tools in SKILL.md"
+          at_val = at_m.group(1).strip()
+          assert not at_val.startswith("["), f"allowed-tools should be space-separated: {at_val}"
+          tokens = at_val.split()
+          assert "Bash(blood-browser:*)" in tokens and "Read" in tokens, tokens
+          print("allowed-tools OK:", len(tokens), "entries")
+
+          # Check relative markdown links across README.md, SKILL.md, and references/*.md
+          md_files = [
+              root / "README.md",
+              root / "skills/bloodhound/SKILL.md",
+              *(root / "skills/bloodhound/references").glob("*.md"),
+          ]
+          link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+          for md in md_files:
+              text = md.read_text(encoding="utf-8")
+              for target in link_re.findall(text):
+                  if target.startswith(("http://", "https://", "mailto:", "#")):
+                      continue
+                  clean = target.split("#", 1)[0]
+                  if not clean:
+                      continue
+                  resolved = (md.parent / clean).resolve()
+                  assert resolved.exists(), f"Broken link in {md}: {target} -> {resolved}"
+          print("Relative markdown links OK:", len(md_files), "files checked")
+          PY
+
+      - name: Run 13-scenario offline regression suite
+        run: sh tests/run-tests.sh

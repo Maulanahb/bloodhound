@@ -1,7 +1,7 @@
 {
   "name": "bloodhound",
   "displayName": "Bloodhound",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Zero-Chromium web QA, visual regression diffing, and token-smart scraping toolkit powered by Blood Browser (~26 MB binary, ~10 MB RAM, zero external dependencies).",
   "author": {
     "name": "Maulanahb",

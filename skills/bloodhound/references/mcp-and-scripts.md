@@ -90,7 +90,11 @@ return await page.extract({ user: "#dashboard .user-name" });
 ```
 
 ### Windows Host (via WSL2 Ubuntu)
-Use `--exec` to bypass shell parsing overhead and metacharacter mangling:
+Upstream `blood-browser v0.1.1` officially ships Linux (`x86_64`, `arm64`) and
+macOS (`arm64`) binaries only. On Windows, install inside WSL2 (e.g., Ubuntu)
+and expose `blood-browser.cmd` (`wsl.exe -d Ubuntu --exec /home/<user>/.local/bin/blood-browser %*`),
+which Bloodhound's `.ps1` scripts unwrap automatically. For MCP, use `--exec`
+to bypass shell parsing overhead and metacharacter mangling:
 ```json
 {
   "mcpServers": {

@@ -11,13 +11,13 @@ Built to the [Agent Skills](https://agentskills.io) open standard: works across 
 AI coding agents burn gigabytes of RAM and thousands of tokens spinning up Chromium or dumping raw HTML. **Bloodhound** sniffs out web issues and extracts clean data with **zero external dependencies** (no `node_modules`, no Python, no Playwright, no ImageMagick):
 
 1. **Token-Smart Mode Routing & Honest Escalation Matrix** — routes automatically to `--prefer-markdown`, nested typed `extract --spec`, `tables --format csv`, CLI `--actions`, or parallel `-j` crawling, while clearly telling agents when to escalate (Cloudflare Turnstile, WebGL, media playback).
-2. **Parallel Single-Pass Web QA Audit (`audit.ps1` / `audit.sh`)** — runs **3 concurrent single-pass `render --outputs screenshot,data`** loads (**2.8×–4.5× faster** than sequential loads) capturing deterministic **Desktop Light, Desktop Dark, and Mobile** PNGs while checking:
+2. **Parallel Single-Pass Web QA Audit (`audit.ps1` / `audit.sh`)** — runs **3 concurrent single-pass `render --outputs screenshot,data`** loads (**2.48× faster** at 0 ms local latency: 62 ms → 25 ms; **4.70× faster** at 150 ms simulated latency: 822 ms → 175 ms; median of 5 runs via [bench/bench.sh](./bench/bench.sh) on WSL2 Ubuntu with `blood-browser 0.1.1`) capturing deterministic **Desktop Light, Desktop Dark, and Mobile** PNGs while checking:
    - SEO (`title`, meta description, canonical, `<html lang>`, `viewport`, OG, JSON-LD, `noindex` traps)
    - Headings (`h1` count, skipped levels) & landmarks
-   - Accessibility (broken images `naturalWidth === 0`, missing `alt`, unlabeled buttons/inputs, empty links, **mobile tap targets `<24px`**)
+   - Accessibility (broken images `naturalWidth === 0`, missing `alt`, unlabeled buttons/inputs including placeholder-only inputs, empty links, **mobile tap targets `<24px`**)
    - Responsive layout (exact desktop/mobile **horizontal overflow offending selectors**)
-   - **Dark-mode verification** (compares computed light vs `--dark` background/foreground styles)
-   - **Anti-bot / consent interstitial detection** & unsettled-page `notes` / HTTP ≥ 400 errors
+   - **Dark-mode verification** (compares effective canvas surface `body`/`html`/wrapper light vs `--dark` styles)
+   - **Anti-bot / consent interstitial detection** & deduplicated unsettled-page `notes` / HTTP ≥ 400 errors
 3. **Zero-Dependency Visual Regression Diff (`diff.ps1` / `diff.sh`)** — compares **two URLs** (e.g. prod vs `localhost`) or **two PNGs** using Blood Browser's built-in 2D `<canvas>` (`getImageData` + `toDataURL`), outputting changed pixel count, `% diff`, changed bounding box, and a highlighted magenta `diff.png`.
 4. **Budgeted MCP & Zero-LLM Script Templates** — verified 24-tool MCP loop (`limit`/`offset` + short `e1` refs), `agent --no-llm --save flow.js` recorder, and Windows WSL2 `--exec` hardening.
 
@@ -41,7 +41,7 @@ Install **Blood Browser** first:
   ```sh
   curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh
   ```
-- **Windows:** install inside WSL2 Ubuntu (needed for full CLI + `mcp` + `run` + `serve`) and expose via `wsl.exe -d Ubuntu --exec ~/.local/bin/blood-browser`.
+- **Windows:** upstream `blood-browser v0.1.1` officially ships **Linux (`x86_64`, `arm64`) and macOS (`arm64`)** binaries only. Install inside **WSL2 (e.g., Ubuntu)** and expose `blood-browser.cmd` (`wsl.exe -d Ubuntu --exec /home/<user>/.local/bin/blood-browser %*`), which Bloodhound's `.ps1` scripts unwrap automatically.
 
 ---
 
@@ -112,13 +112,19 @@ npx skills add Maulanahb/bloodhound
 
 ```text
 bloodhound/
+├── .github/workflows/ci.yml               # ShellCheck, pwsh AST, manifest/link & offline tests
 ├── plugin.json                            # Antigravity plugin manifest
 ├── .claude-plugin/
 │   ├── plugin.json                        # Claude Code plugin manifest
 │   └── marketplace.json                   # Claude Code marketplace catalog
 ├── install.sh / install.ps1               # Zero-dep global & --project cross-agent installers
+├── bench/
+│   └── bench.sh                           # Reproducible sequential vs parallel audit benchmark
+├── tests/
+│   ├── run-tests.sh                       # Offline 13-scenario regression test suite
+│   └── fixtures/                          # Local HTML QA, dark-mode, anti-bot, injection & diff fixtures
 └── skills/bloodhound/
-    ├── SKILL.md                           # Compact high-signal Agent Skill (~107 lines)
+    ├── SKILL.md                           # Compact high-signal Agent Skill
     ├── references/
     │   ├── cli-cheatsheet.md              # Verified CLI flags, --actions, extract, serve, exit codes
     │   └── mcp-and-scripts.md             # 24 MCP tools, zero-LLM recorder & run templates
@@ -126,7 +132,7 @@ bloodhound/
         ├── audit.sh / audit.ps1           # Parallel 3-pass visual + SEO + a11y + dark-mode audit
         ├── audit-checks.js                # Zero-dep in-page DOM/layout/anti-bot/tap-target checks
         ├── diff.sh / diff.ps1             # Zero-dep 2D Canvas pixel visual regression diff
-        └── doctor.sh / doctor.ps1         # Host, WSL2 vs Win32, fonts, TLS roots & MCP check
+        └── doctor.sh / doctor.ps1         # Host, WSL2 wrapper, fonts, TLS roots & MCP check
 ```
 
 ## License

@@ -11,12 +11,15 @@ description: >-
   `blood-browser` MCP server without Chromium overhead or context bloat.
 license: MIT
 compatibility: >-
-  Requires blood-browser CLI (Linux x64/arm64, macOS arm64, or Windows via
-  WSL2 Ubuntu for full CLI + MCP + serve + run support). Zero external runtime
-  dependencies (pure POSIX sh / PowerShell / in-browser JS).
+  Requires blood-browser CLI. Upstream v0.1.1 officially ships Linux
+  (x86_64, arm64) and macOS (arm64) binaries only. On Windows, install inside
+  WSL2 (e.g., Ubuntu) and expose blood-browser.cmd (wsl.exe -d Ubuntu --exec
+  /home/<user>/.local/bin/blood-browser %*), which Bloodhound's .ps1 scripts
+  unwrap automatically. Zero external runtime dependencies (pure POSIX sh /
+  PowerShell / in-browser JS).
 metadata:
-  version: "0.2.0"
-allowed-tools: Bash(blood-browser:*)
+  version: "0.3.0"
+allowed-tools: Bash(blood-browser:*) Bash(*scripts/audit.sh*) Bash(*scripts/diff.sh*) Bash(*scripts/doctor.sh*) Bash(*scripts/audit.ps1*) Bash(*scripts/diff.ps1*) Bash(*scripts/doctor.ps1*) Read
 ---
 
 # Bloodhound — Ultra-Light Web QA, Visual Diff & Scraping
@@ -51,7 +54,7 @@ Never dump raw `html` into context unless explicitly requested. Prefer
 | Active Cloudflare Turnstile / Akamai / DataDome | Custom TLS fingerprint, no WebGL; challenge screens exit `0` with `"Just a moment..."` | Firecrawl or user's real Chrome / browser subagent |
 | WebGL / WebGL2 / WebGPU / 3D canvas / video playback | 2D Canvas works, but WebGL/WebGPU/media playback are absent | Chrome DevTools MCP or Playwright Chromium |
 | Authenticated browser session needing user cookies/SSO | Headless isolated profile only | Browser subagent or Chrome DevTools MCP |
-| Native Windows `.exe` needing `mcp`, `serve`, `run`, `agent` | Native Win32 CLI lacks Unix worker support | Run via WSL2 Ubuntu (`wsl.exe -d Ubuntu --exec ~/.local/bin/blood-browser`) |
+| Windows host (`blood-browser v0.1.1` ships Linux/macOS binaries only) | No official native Win32 `.exe` is shipped in `v0.1.1` | Install inside WSL2 Ubuntu and expose `blood-browser.cmd` (`wsl.exe -d Ubuntu --exec /home/<user>/.local/bin/blood-browser %*`) |
 
 ## 3. Token-Smart Scraping & Speed Rules
 

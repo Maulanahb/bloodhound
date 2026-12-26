@@ -3,20 +3,63 @@
 # Usage: ./install.sh [--target all|antigravity|claude|codex|cursor|opencode|agents] [--project] [--uninstall]
 set -eu
 
+usage() {
+  echo "Usage: ./install.sh [--target all|antigravity|claude|codex|cursor|opencode|agents] [--project] [--uninstall]"
+}
+
+need_arg() {
+  if [ "$1" -lt 2 ] || [ -z "$2" ]; then
+    echo "Error: option '$3' requires a value." >&2
+    usage >&2
+    exit 2
+  fi
+  case "$2" in
+    -*)
+      echo "Error: option '$3' requires a value." >&2
+      usage >&2
+      exit 2 ;;
+  esac
+}
+
 target=all
 project=0
 uninstall=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --target) target="$2"; shift 2 ;;
+    --target)
+      need_arg "$#" "${2:-}" "$1"
+      target=$2
+      shift 2 ;;
+    --target=*)
+      target=${1#*=}
+      if [ -z "$target" ]; then
+        echo "Error: option '--target' requires a value." >&2
+        usage >&2
+        exit 2
+      fi
+      shift ;;
     --project) project=1; shift ;;
     --uninstall) uninstall=1; shift ;;
     -h|--help)
-      echo "Usage: ./install.sh [--target all|antigravity|claude|codex|cursor|opencode|agents] [--project] [--uninstall]"
+      usage
       exit 0 ;;
-    *) echo "Unknown option: $1" >&2; exit 2 ;;
+    --) shift; break ;;
+    -*)
+      echo "Error: unknown option '$1'" >&2
+      usage >&2
+      exit 2 ;;
+    *)
+      echo "Error: unexpected argument '$1'" >&2
+      usage >&2
+      exit 2 ;;
   esac
 done
+
+if [ $# -gt 0 ]; then
+  echo "Error: unexpected argument '$1'" >&2
+  usage >&2
+  exit 2
+fi
 
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 src="$repo_dir/skills/bloodhound"
@@ -64,5 +107,5 @@ case "$target" in
   cursor)      apply_target cursor      "$HOME/.cursor/skills/bloodhound"        "$HOME/.cursor" ;;
   opencode)    apply_target opencode    "$HOME/.config/opencode/skills/bloodhound" "$HOME/.config/opencode" ;;
   agents)      apply_target agents      "$HOME/.agents/skills/bloodhound"        "$HOME/.agents" ;;
-  *) echo "Invalid target: $target" >&2; exit 2 ;;
+  *) echo "Invalid target: $target" >&2; usage >&2; exit 2 ;;
 esac

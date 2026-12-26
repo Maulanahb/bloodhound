@@ -10,7 +10,7 @@
       "name": "bloodhound",
       "source": "./",
       "description": "Ultra-light Agent Skill & zero-dependency web QA + visual diff toolkit powered by Blood Browser.",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "skills": [
         "./skills/bloodhound"
       ]

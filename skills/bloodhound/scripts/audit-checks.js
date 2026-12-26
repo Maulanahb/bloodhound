@@ -13,6 +13,54 @@
       : "";
     return tag + id + cls;
   };
+  const elText = (el) => {
+    if (!el) return "";
+    const txt = (el.textContent || "").trim();
+    if (txt) return txt;
+    const aria = (el.getAttribute && (el.getAttribute("aria-label") || "").trim()) || "";
+    if (aria) return aria;
+    const imgAlt = el.querySelector ? el.querySelector("img[alt]") : null;
+    if (imgAlt) {
+      const alt = (imgAlt.getAttribute("alt") || "").trim();
+      if (alt) return alt;
+    }
+    return "";
+  };
+  const labelAccessibleText = (lbl) => {
+    if (!lbl) return "";
+    const aria = (lbl.getAttribute("aria-label") || "").trim();
+    if (aria) return aria;
+    const clone = lbl.cloneNode(true);
+    if (clone.querySelectorAll) {
+      for (const ctrl of Array.from(clone.querySelectorAll("input, select, textarea"))) {
+        ctrl.remove();
+      }
+    }
+    const txt = (clone.textContent || "").trim();
+    if (txt) return txt;
+    const imgAlt = lbl.querySelector("img[alt]");
+    if (imgAlt) {
+      const alt = (imgAlt.getAttribute("alt") || "").trim();
+      if (alt) return alt;
+    }
+    return "";
+  };
+  const hasValidAriaLabelledBy = (el) => {
+    const raw = (el.getAttribute("aria-labelledby") || "").trim();
+    if (!raw) return false;
+    const ids = raw.split(/\s+/);
+    for (const id of ids) {
+      if (!id) continue;
+      const ref = document.getElementById(id);
+      if (ref && elText(ref)) return true;
+    }
+    return false;
+  };
+  const isTransparent = (c) => {
+    if (!c) return true;
+    const s = String(c).trim().toLowerCase();
+    return !s || s === "transparent" || /^rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0(?:\.0+)?\s*\)$/.test(s) || /^rgba?\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?\s*\)$/.test(s);
+  };
 
   const title = (document.title || "").trim();
   const description = meta('meta[name="description"]');
@@ -54,22 +102,29 @@
 
   const buttons = qa("button, [role='button']");
   const unlabeledButtons = buttons.filter((b) => {
-    const txt = (b.textContent || "").trim();
-    const aria = (b.getAttribute("aria-label") || "").trim();
-    const ariaBy = (b.getAttribute("aria-labelledby") || "").trim();
+    const txt = elText(b);
+    const ariaBy = hasValidAriaLabelledBy(b);
     const ttl = (b.getAttribute("title") || "").trim();
-    return !txt && !aria && !ariaBy && !ttl;
+    return !txt && !ariaBy && !ttl;
   });
+  const unlabeledButtonSamples = unlabeledButtons.slice(0, 5).map(labelFor);
 
   const inputs = qa("input:not([type='hidden']):not([type='submit']):not([type='button']):not([type='reset']), select, textarea");
   const unlabeledInputs = inputs.filter((inp) => {
     const aria = (inp.getAttribute("aria-label") || "").trim();
-    const ariaBy = (inp.getAttribute("aria-labelledby") || "").trim();
-    const ph = (inp.getAttribute("placeholder") || "").trim();
+    const ariaBy = hasValidAriaLabelledBy(inp);
     const titleAttr = (inp.getAttribute("title") || "").trim();
-    const hasWrapped = !!inp.closest("label");
-    const hasFor = inp.id ? !!document.querySelector('label[for="' + inp.id.replace(/"/g, '\\"') + '"]') : false;
-    return !aria && !ariaBy && !ph && !titleAttr && !hasWrapped && !hasFor;
+    const inputType = (inp.getAttribute("type") || "").toLowerCase();
+    const imgAlt = inputType === "image" ? (inp.getAttribute("alt") || "").trim() : "";
+    const wrapped = inp.closest("label");
+    const hasWrapped = wrapped ? !!labelAccessibleText(wrapped) : false;
+    const escapedId = inp.id ? inp.id.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : "";
+    const hasFor = escapedId ? qa('label[for="' + escapedId + '"]').some((l) => !!labelAccessibleText(l)) : false;
+    return !aria && !ariaBy && !titleAttr && !imgAlt && !hasWrapped && !hasFor;
+  });
+  const unlabeledInputSamples = unlabeledInputs.slice(0, 5).map((inp) => {
+    const ph = (inp.getAttribute("placeholder") || "").trim();
+    return labelFor(inp) + (ph ? " (placeholder-only)" : "");
   });
 
   const links = qa("a");
@@ -111,11 +166,35 @@
 
   const rootStyle = document.documentElement ? getComputedStyle(document.documentElement) : null;
   const bodyStyle = document.body ? getComputedStyle(document.body) : null;
+  const wrapperEl = q("main, #__next, #root, #app, body > div:first-child");
+  const wrapperStyle = wrapperEl ? getComputedStyle(wrapperEl) : null;
+  const rootBg = rootStyle ? rootStyle.backgroundColor : "";
+  const bodyBg = bodyStyle ? bodyStyle.backgroundColor : "";
+  const bodyColor = bodyStyle ? bodyStyle.color : "";
+  const wrapperBg = wrapperStyle ? wrapperStyle.backgroundColor : "";
+  let effectiveBg = "ua-default";
+  let bgSource = "ua-default";
+  if (!isTransparent(bodyBg)) {
+    effectiveBg = bodyBg;
+    bgSource = "body";
+  } else if (!isTransparent(rootBg)) {
+    effectiveBg = rootBg;
+    bgSource = "html";
+  } else if (!isTransparent(wrapperBg)) {
+    effectiveBg = wrapperBg;
+    bgSource = "wrapper";
+  }
+  const effectiveFg = bodyColor || (rootStyle ? rootStyle.color : "");
+  const colorScheme = rootStyle ? (rootStyle.colorScheme || "") : "";
   const theme = {
     prefersDark: !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches),
-    rootBg: rootStyle ? rootStyle.backgroundColor : "",
-    bodyBg: bodyStyle ? bodyStyle.backgroundColor : "",
-    bodyColor: bodyStyle ? bodyStyle.color : ""
+    rootBg,
+    bodyBg,
+    bodyColor,
+    effectiveBg,
+    effectiveFg,
+    bgSource,
+    colorScheme
   };
 
   const warnings = [];
@@ -170,7 +249,9 @@
       brokenImagesCount: brokenImages.length,
       brokenImageSamples: brokenImages.slice(0, 5).map((i) => i.getAttribute("src") || "(no src)"),
       unlabeledButtonsCount: unlabeledButtons.length,
+      unlabeledButtonSamples,
       unlabeledInputsCount: unlabeledInputs.length,
+      unlabeledInputSamples,
       totalLinks: links.length,
       emptyLinksCount: emptyLinks.length,
       smallTapTargetsCount: smallTapTargets.length,

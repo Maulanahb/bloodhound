@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Buggy QA Fixture</title>
+  <meta name="description" content="Fixture containing intentional SEO, a11y, overflow, tap-target, and settle issues.">
+  <meta name="robots" content="noindex, nofollow">
+</head>
+<body>
+  <main>
+    <h1>Main Heading</h1>
+    <h3>Skipped Level Heading</h3>
+    <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" width="16" height="16">
+    <img src="/missing.png" alt="Broken image fixture" width="16" height="16">
+    <input type="text" placeholder="Search">
+    <button type="button"></button>
+    <a href="/clean-dark.html" style="display:inline-block;width:16px;height:16px;font-size:8px;overflow:hidden;">Go</a>
+    <div style="width:2000px;height:10px;">Wide overflow box</div>
+  </main>
+  <script>
+    window.__tick = 0;
+    setInterval(function () { window.__tick += 1; }, 10);
+  </script>
+</body>
+</html>

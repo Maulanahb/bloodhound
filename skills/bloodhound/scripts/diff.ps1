@@ -20,17 +20,108 @@ param(
   [string]$Viewport = "1280x720",
   [switch]$Dark,
   [switch]$FullPage,
-  [int]$Threshold = 10,
-  [int]$SettleMs = 1500,
-  [int]$TimeoutMs = 30000,
-  [double]$FailOverPercent = -1
+  [string]$Threshold = "10",
+  [string]$SettleMs = "1500",
+  [string]$TimeoutMs = "30000",
+  [string]$FailOverPercent
 )
 
 $ErrorActionPreference = "Stop"
 
+function Test-IntRange {
+  param([string]$Name, [string]$Value, [int]$Min, [int]$Max)
+  $parsed = 0
+  if ($Value -notmatch '^[0-9]+$' -or -not [int]::TryParse($Value, [ref]$parsed) -or $parsed -lt $Min -or $parsed -gt $Max) {
+    [Console]::Error.WriteLine("Error: invalid $Name '$Value' (expected integer ${Min}..${Max}).")
+    exit 2
+  }
+  return $parsed
+}
+
+function Test-ViewportValue {
+  param([string]$Value)
+  if ($Value -notmatch '^([1-9][0-9]*)x([1-9][0-9]*)$') {
+    [Console]::Error.WriteLine("Error: invalid -Viewport '$Value' (expected WxH with integers 1..16384).")
+    exit 2
+  }
+  $w = 0
+  $h = 0
+  if (-not [int]::TryParse($Matches[1], [ref]$w) -or -not [int]::TryParse($Matches[2], [ref]$h) -or $w -lt 1 -or $w -gt 16384 -or $h -lt 1 -or $h -gt 16384) {
+    [Console]::Error.WriteLine("Error: invalid -Viewport '$Value' (width and height must be 1..16384).")
+    exit 2
+  }
+}
+
+function Test-PngArtifact {
+  param([string]$Path)
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+    [Console]::Error.WriteLine("Error: missing PNG artifact: $Path")
+    return $false
+  }
+  $bytes = [IO.File]::ReadAllBytes($Path)
+  if ($bytes.Length -le 67) {
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    [Console]::Error.WriteLine("Error: invalid/truncated PNG artifact ($Path, $($bytes.Length) bytes)")
+    return $false
+  }
+  if ($bytes[0] -ne 0x89 -or $bytes[1] -ne 0x50 -or $bytes[2] -ne 0x4E -or $bytes[3] -ne 0x47) {
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    [Console]::Error.WriteLine("Error: corrupt PNG magic header in $Path")
+    return $false
+  }
+  return $true
+}
+
+function Test-JsonArtifact {
+  param([string]$Path, [string]$RequiredKey)
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+    [Console]::Error.WriteLine("Error: missing JSON output: $Path")
+    return $false
+  }
+  $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
+  $trimmed = $raw.Trim()
+  if (-not $trimmed -or $trimmed -eq "null") {
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    [Console]::Error.WriteLine("Error: invalid JSON output (null/empty): $Path")
+    return $false
+  }
+  try {
+    $obj = $trimmed | ConvertFrom-Json
+  } catch {
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    [Console]::Error.WriteLine("Error: malformed JSON output in ${Path}: $($_.Exception.Message)")
+    return $false
+  }
+  if ($null -eq $obj -or -not ($obj.PSObject.Properties.Name -contains $RequiredKey)) {
+    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    [Console]::Error.WriteLine("Error: JSON output $Path missing required key '$RequiredKey'")
+    return $false
+  }
+  return $true
+}
+
+if ([string]::IsNullOrWhiteSpace($Left) -or [string]::IsNullOrWhiteSpace($Right)) {
+  [Console]::Error.WriteLine("Error: -Left and -Right must not be empty.")
+  exit 2
+}
+Test-ViewportValue $Viewport
+$thresholdVal = Test-IntRange "-Threshold" $Threshold 0 255
+$settleVal    = Test-IntRange "-SettleMs" $SettleMs 1 3600000
+$timeoutVal   = Test-IntRange "-TimeoutMs" $TimeoutMs 1 600000
+
+$hasFailOver = $PSBoundParameters.ContainsKey("FailOverPercent")
+$failOverVal = 0.0
+if ($hasFailOver) {
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  if ($FailOverPercent -notmatch '^([0-9]+(\.[0-9]+)?|\.[0-9]+)$' -or -not [double]::TryParse($FailOverPercent, [Globalization.NumberStyles]::Float, $inv, [ref]$failOverVal) -or $failOverVal -lt 0 -or $failOverVal -gt 100) {
+    [Console]::Error.WriteLine("Error: invalid -FailOverPercent '$FailOverPercent' (expected number 0..100).")
+    exit 2
+  }
+}
+
 $bbCmd = Get-Command blood-browser -ErrorAction SilentlyContinue
 if (-not $bbCmd) {
-  Write-Error "blood-browser not found in PATH."
+  [Console]::Error.WriteLine("blood-browser not found in PATH.")
   exit 1
 }
 
@@ -103,7 +194,7 @@ $rightPng = Join-Path $resolvedOut "right.png"
 
 function Build-ShotArgs {
   param([string]$TargetUrl, [string]$OutName)
-  $argsList = @("screenshot", "--viewport", $Viewport, "--animations", "freeze", "--clock-ms", "1700000000000", "--seed", "qa", "--settle-ms", "$SettleMs", "--timeout", "$TimeoutMs")
+  $argsList = @("screenshot", "--viewport", $Viewport, "--animations", "freeze", "--clock-ms", "1700000000000", "--seed", "qa", "--settle-ms", "$settleVal", "--timeout", "$timeoutVal")
   if ($Dark) { $argsList += "--dark" }
   if ($FullPage) { $argsList += "--full-page" }
   $argsList += @("-o", $OutName, $TargetUrl)
@@ -112,27 +203,55 @@ function Build-ShotArgs {
 
 $hLeft = $null
 $hRight = $null
+$sameLeft = $false
+$sameRight = $false
 
 if (Test-Path -LiteralPath $Left -PathType Leaf) {
-  Copy-Item -LiteralPath $Left -Destination $leftPng -Force
+  $srcLeft = (Resolve-Path -LiteralPath $Left).Path
+  if ($srcLeft -ne $leftPng) {
+    Copy-Item -LiteralPath $srcLeft -Destination $leftPng -Force
+  } else {
+    $sameLeft = $true
+  }
 } else {
   $hLeft = Start-BBAsync -BBArgs (Build-ShotArgs $Left "left.png") -WorkDir $resolvedOut
 }
 
 if (Test-Path -LiteralPath $Right -PathType Leaf) {
-  Copy-Item -LiteralPath $Right -Destination $rightPng -Force
+  $srcRight = (Resolve-Path -LiteralPath $Right).Path
+  if ($srcRight -ne $rightPng) {
+    Copy-Item -LiteralPath $srcRight -Destination $rightPng -Force
+  } else {
+    $sameRight = $true
+  }
 } else {
   $hRight = Start-BBAsync -BBArgs (Build-ShotArgs $Right "right.png") -WorkDir $resolvedOut
 }
 
+$maxRc = 0
+$capErr = ""
 foreach ($item in @(@($hLeft, "left"), @($hRight, "right"))) {
   if ($item[0]) {
     $item[0].Process.WaitForExit()
-    if ($item[0].Process.ExitCode -ne 0) {
-      throw "blood-browser screenshot ($($item[1])) failed: $($item[0].StdErr.Result.Trim())"
+    $rc = $item[0].Process.ExitCode
+    $errText = $item[0].StdErr.Result.Trim()
+    if ($rc -gt $maxRc) { $maxRc = $rc }
+    if ($rc -ne 0 -and -not $capErr) {
+      $capErr = "$($item[1]): $errText"
     }
   }
 }
+if ($maxRc -ne 0) {
+  if (-not $sameLeft)  { Remove-Item -LiteralPath $leftPng -Force -ErrorAction SilentlyContinue }
+  if (-not $sameRight) { Remove-Item -LiteralPath $rightPng -Force -ErrorAction SilentlyContinue }
+  [Console]::Error.WriteLine("Error: blood-browser capture failed (exit $maxRc): $capErr")
+  exit $maxRc
+}
+
+$inOk = $true
+if (-not (Test-PngArtifact $leftPng))  { $inOk = $false }
+if (-not (Test-PngArtifact $rightPng)) { $inOk = $false }
+if (-not $inOk) { exit 6 }
 
 $b64Left  = [Convert]::ToBase64String([IO.File]::ReadAllBytes($leftPng))
 $b64Right = [Convert]::ToBase64String([IO.File]::ReadAllBytes($rightPng))
@@ -160,7 +279,7 @@ function runDiff() {
   const db = xb.getImageData(0, 0, w, h).data;
   const out = xd.createImageData(w, h);
   const dd = out.data;
-  const thr = $Threshold;
+  const thr = $thresholdVal;
   let changed = 0, minX = w, minY = h, maxX = -1, maxY = -1;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -209,23 +328,40 @@ else window.addEventListener("load", runDiff);
 </script>
 "@
 
+$utf8NoBom = New-Object Text.UTF8Encoding($false)
+$res = $null
 try {
-  [IO.File]::WriteAllText($diffHtmlPath, $diffHtml, (New-Object Text.UTF8Encoding($false)))
+  [IO.File]::WriteAllText($diffHtmlPath, $diffHtml, $utf8NoBom)
   $harnessUrl = To-FileUrl $diffHtmlPath
-  $hEval = Start-BBAsync -BBArgs @("eval", "--wait-function", "window.__DIFF_READY === true", "--timeout", "$TimeoutMs", "--script", "window.__DIFF", $harnessUrl) -WorkDir $resolvedOut
+  $hEval = Start-BBAsync -BBArgs @("eval", "--wait-function", "window.__DIFF_READY === true", "--timeout", "$timeoutVal", "--script", "window.__DIFF", $harnessUrl) -WorkDir $resolvedOut
   $hEval.Process.WaitForExit()
   if ($hEval.Process.ExitCode -ne 0) {
-    throw "blood-browser visual diff failed: $($hEval.StdErr.Result.Trim())"
+    $evalRc = $hEval.Process.ExitCode
+    [Console]::Error.WriteLine("Error: blood-browser visual diff failed (exit $evalRc): $($hEval.StdErr.Result.Trim())")
+    exit $evalRc
   }
-  $res = $hEval.StdOut.Result | ConvertFrom-Json
+  $evalRaw = $hEval.StdOut.Result.Trim()
+  if (-not $evalRaw -or $evalRaw -eq "null") {
+    [Console]::Error.WriteLine("Error: blood-browser visual diff returned empty/null JSON")
+    exit 6
+  }
+  $res = $evalRaw | ConvertFrom-Json
+} catch {
+  [Console]::Error.WriteLine("Error: failed to execute or parse visual diff: $($_.Exception.Message)")
+  exit 6
 } finally {
   Remove-Item -LiteralPath $diffHtmlPath -Force -ErrorAction SilentlyContinue
 }
 
 $diffPng = Join-Path $resolvedOut "diff.png"
-if ($res.diffPngDataUrl -match '^data:image/png;base64,(.+)$') {
-  [IO.File]::WriteAllBytes($diffPng, [Convert]::FromBase64String($Matches[1]))
+if (-not ($res.diffPngDataUrl -match '^data:image/png;base64,(.+)$')) {
+  Remove-Item -LiteralPath $diffPng -Force -ErrorAction SilentlyContinue
+  [Console]::Error.WriteLine("Error: visual diff output missing valid PNG data URL")
+  exit 6
 }
+[IO.File]::WriteAllBytes($diffPng, [Convert]::FromBase64String($Matches[1]))
+
+$exceeded = $hasFailOver -and ([double]$res.diffPercent -gt $failOverVal)
 
 $report = [ordered]@{
   left          = $Left
@@ -242,16 +378,22 @@ $report = [ordered]@{
   changedPixels = $res.changedPixels
   diffPercent   = $res.diffPercent
   changedBox    = $res.changedBox
+  exceeded      = $exceeded
   files         = [ordered]@{ left = $leftPng; right = $rightPng; diff = $diffPng }
 }
 
 $reportPath = Join-Path $resolvedOut "diff-report.json"
-$report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $reportPath -Encoding UTF8
+[IO.File]::WriteAllText($reportPath, ($report | ConvertTo-Json -Depth 6), $utf8NoBom)
+
+$postOk = $true
+if (-not (Test-PngArtifact $diffPng)) { $postOk = $false }
+if (-not (Test-JsonArtifact $reportPath "totalPixels")) { $postOk = $false }
+if (-not $postOk) { exit 6 }
 
 Write-Host "=== Bloodhound Visual Diff ==="
 Write-Host "Left     : $Left ($($res.leftSize))"
 Write-Host "Right    : $Right ($($res.rightSize))"
-Write-Host "Changed  : $($res.changedPixels) / $($res.totalPixels) px ($($res.diffPercent)%, threshold=$Threshold)"
+Write-Host "Changed  : $($res.changedPixels) / $($res.totalPixels) px ($($res.diffPercent)%, threshold=$thresholdVal)"
 if ($res.changedBox) {
   Write-Host "Region   : x=$($res.changedBox.x) y=$($res.changedBox.y) $($res.changedBox.width)x$($res.changedBox.height)"
 }
@@ -261,7 +403,8 @@ if ($res.sizeMismatch) {
 Write-Host "Diff PNG : $diffPng"
 Write-Host "Report   : $reportPath"
 
-if ($FailOverPercent -ge 0 -and $res.diffPercent -gt $FailOverPercent) {
-  Write-Host "FAIL     : diffPercent ($($res.diffPercent)%) exceeds FailOverPercent ($FailOverPercent%)"
+if ($exceeded) {
+  Write-Host "FAIL     : diffPercent ($($res.diffPercent)%) exceeds -FailOverPercent ($FailOverPercent%)"
   exit 1
 }
+exit 0
