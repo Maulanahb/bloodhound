@@ -2,9 +2,9 @@
 # Regenerates Bloodhound's dogfooded visual showcase PNGs in assets/ using
 # Blood Browser itself (zero external image libraries required).
 # Outputs:
-#   assets/demo-light.png     (960x540)
-#   assets/demo-dark.png      (960x540)
-#   assets/demo-diff.png      (960x540, magenta regression + cyan hatched --ignore mask)
+#   assets/demo-light.png     (960x510)
+#   assets/demo-dark.png      (960x510)
+#   assets/demo-diff.png      (960x510, magenta regression + cyan hatched --ignore mask)
 #   assets/social-preview.png (1280x640)
 set -eu
 
@@ -77,7 +77,7 @@ write_demo_html() {
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      width: 960px; height: 540px; overflow: hidden;
+      width: 960px; height: 510px; overflow: hidden;
       background: var(--bg); color: var(--text);
       font-family: "Liberation Sans", sans-serif;
     }
@@ -127,6 +127,12 @@ write_demo_html() {
       font-size: 13px; color: var(--muted);
     }
     .bar strong { color: var(--text); }
+    .term {
+      margin-top: 16px; padding: 13px 18px; border-radius: 10px;
+      background: #0f172a; color: #a5f3fc;
+      font-family: "Liberation Mono", monospace; font-size: 13px;
+    }
+    .term .ok { color: #4ade80; font-weight: 700; }
   </style>
 </head>
 <body>
@@ -164,6 +170,7 @@ write_demo_html() {
       <div><strong>Checks:</strong> SEO &middot; Headings &middot; Alt &middot; Labels &middot; Tap Targets &middot; Contrast</div>
       <div><strong>Deps:</strong> None (POSIX sh / PS / JS)</div>
     </div>
+    <div class="term">$ audit.sh https://example.com &nbsp;<span class="ok">3 passes</span> &middot; 0 overflow &middot; AA contrast &middot; SARIF 2.1</div>
   </div>
 </body>
 </html>
@@ -173,14 +180,14 @@ EOF
 write_demo_html "$work/before.html" before
 write_demo_html "$work/after.html" after
 
-blood-browser screenshot --viewport 960x540 --animations freeze --clock-ms 1700000000000 --seed demo \
+blood-browser screenshot --viewport 960x510 --animations freeze --clock-ms 1700000000000 --seed demo \
   -o "$assets_dir/demo-light.png" "file://$work/before.html"
-blood-browser screenshot --viewport 960x540 --dark --animations freeze --clock-ms 1700000000000 --seed demo \
+blood-browser screenshot --viewport 960x510 --dark --animations freeze --clock-ms 1700000000000 --seed demo \
   -o "$assets_dir/demo-dark.png" "file://$work/before.html"
 
 # Ignore live clock pill at top-right (x=764, y=15, w=164, h=38) while highlighting regressions
 diff_rc=0
-sh "$diff_sh" --viewport 960x540 --ignore 764,15,164,38 --fail-over 0 \
+sh "$diff_sh" --viewport 960x510 --ignore 764,15,164,38 --fail-over 0 \
   "file://$work/before.html" "file://$work/after.html" "$work/diff-out" > "$work/diff.out" || diff_rc=$?
 if [ "$diff_rc" -ne 1 ]; then
   echo "Error: expected demo diff to detect regression (exit 1), got $diff_rc" >&2
@@ -230,7 +237,7 @@ diff_b64=$(base64 < "$assets_dir/demo-diff.png" | tr -d '\r\n')
     }
     .frame img { display: block; width: 100%; height: auto; }
     .cap {
-      padding: 8px 12px; font-size: 12px; font-weight: 700;
+      padding: 10px 12px; font-size: 13px; font-weight: 700;
       color: #94a3b8; letter-spacing: 0.03em; border-top: 1px solid #1e293b;
     }
     .stats {
@@ -247,7 +254,7 @@ diff_b64=$(base64 < "$assets_dir/demo-diff.png" | tr -d '\r\n')
         <div class="pill">ZERO-CHROMIUM AGENT SKILL</div>
         <div class="ver">v0.4.0 &middot; MIT</div>
       </div>
-      <h1>Blood<span>hound</span></h1>
+      <h1><svg width="52" height="52" viewBox="0 0 100 100" style="vertical-align:-6px;margin-right:10px"><ellipse cx="50" cy="66" rx="24" ry="19" fill="#ff2e9e"/><ellipse cx="20" cy="42" rx="10" ry="14" fill="#ff2e9e" transform="rotate(-18 20 42)"/><ellipse cx="40" cy="30" rx="10" ry="15" fill="#ff2e9e" transform="rotate(-6 40 30)"/><ellipse cx="61" cy="30" rx="10" ry="15" fill="#ff2e9e" transform="rotate(6 61 30)"/><ellipse cx="81" cy="42" rx="10" ry="14" fill="#ff2e9e" transform="rotate(18 81 42)"/></svg>Blood<span>hound</span></h1>
       <p class="sub">Parallel Web QA, WCAG AA Contrast, SARIF 2.1.0 &amp; Masked Visual Diffs powered by Blood Browser.</p>
       <div class="shots">
         <div class="frame">
@@ -262,7 +269,7 @@ EOF
   cat <<'EOF'
           <div class="cap">DARK MODE VERIFICATION</div>
         </div>
-        <div class="frame">
+        <div class="frame" style="border-color:#ff2e9e">
 EOF
   printf '          <img src="data:image/png;base64,%s" alt="Masked pixel diff">\n' "$diff_b64"
   cat <<'EOF'

@@ -369,9 +369,9 @@ function runDiff() {
         if (y > maxY) maxY = y;
         dd[i] = 255; dd[i+1] = 0; dd[i+2] = 170; dd[i+3] = 255;
       } else {
-        dd[i] = Math.round(da[i] * 0.35);
-        dd[i+1] = Math.round(da[i+1] * 0.35);
-        dd[i+2] = Math.round(da[i+2] * 0.35);
+        dd[i] = Math.round(da[i] * 0.62);
+        dd[i+1] = Math.round(da[i+1] * 0.62);
+        dd[i+2] = Math.round(da[i+2] * 0.62);
         dd[i+3] = 255;
       }
     }
