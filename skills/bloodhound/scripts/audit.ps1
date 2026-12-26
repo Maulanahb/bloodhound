@@ -33,20 +33,14 @@ function Test-IntRange {
   return $parsed
 }
 
-function Test-PngArtifact {
-  param([string]$Path)
-  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-    [Console]::Error.WriteLine("Error: missing PNG artifact: $Path")
+function Test-PngBytes {
+  param([byte[]]$Bytes, [string]$Path)
+  if ($null -eq $Bytes -or $Bytes.Length -le 67) {
+    $len = if ($null -eq $Bytes) { 0 } else { $Bytes.Length }
+    [Console]::Error.WriteLine("Error: invalid/truncated PNG artifact ($Path, $len bytes)")
     return $false
   }
-  $bytes = [IO.File]::ReadAllBytes($Path)
-  if ($bytes.Length -le 67) {
-    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-    [Console]::Error.WriteLine("Error: invalid/truncated PNG artifact ($Path, $($bytes.Length) bytes)")
-    return $false
-  }
-  if ($bytes[0] -ne 0x89 -or $bytes[1] -ne 0x50 -or $bytes[2] -ne 0x4E -or $bytes[3] -ne 0x47) {
-    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+  if ($Bytes[0] -ne 0x89 -or $Bytes[1] -ne 0x50 -or $Bytes[2] -ne 0x4E -or $Bytes[3] -ne 0x47) {
     [Console]::Error.WriteLine("Error: corrupt PNG magic header in $Path")
     return $false
   }
@@ -253,6 +247,9 @@ function Write-AuditFailure {
     warnings = @($message)
     screenshots = @()
   }
+  foreach ($name in "desktop-light.png", "desktop-dark.png", "mobile-light.png") {
+    Remove-Item -LiteralPath (Join-Path $resolvedOut $name) -Force -ErrorAction SilentlyContinue
+  }
   [IO.File]::WriteAllText($reportPath, ($failure | ConvertTo-Json -Depth 6), $utf8NoBom)
   if ($Sarif) {
     Write-SarifFile -Path $sarifPath -TargetUrl $Url -Entries @(@{RuleId="BH000"; Message=$message}) -Encoding $utf8NoBom
@@ -281,6 +278,7 @@ if ($maxRc -ne 0) {
 $mergePath = Join-Path $resolvedOut (".audit-merge-" + [guid]::NewGuid().ToString("N") + ".html")
 try {
   $screenshots = @()
+  $pendingShots = @()
   $blocks = @()
   $ids = @("dl", "dd", "ml")
   for ($i = 0; $i -lt $passes.Count; $i++) {
@@ -294,8 +292,9 @@ try {
       $path = Join-Path $resolvedOut ($pass.Label + ".png")
       $encoded = $envelope.data.screenshot.base64
       if (!$encoded) { throw "Missing screenshot for $($pass.Label)" }
-      [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($encoded))
-      if (!(Test-PngArtifact $path)) { throw "Invalid screenshot for $($pass.Label)" }
+      $pngBytes = [Convert]::FromBase64String($encoded)
+      if (!(Test-PngBytes $pngBytes $path)) { throw "Invalid screenshot for $($pass.Label)" }
+      $pendingShots += @{ Path = $path; Bytes = $pngBytes }
       $screenshots += $path
       $raw = $raw.Replace($encoded, "")
     }
@@ -332,6 +331,11 @@ try {
     $scan = $bundle.sarifJson | ConvertFrom-Json
     if ($scan.version -ne "2.1.0" -or $scan.runs[0].results -isnot [array] -or
         $scan.runs[0].results.Count -ne $bundle.warningCount) { throw "Invalid SARIF results" }
+  }
+  foreach ($shot in $pendingShots) {
+    [IO.File]::WriteAllBytes($shot.Path, $shot.Bytes)
+  }
+  if ($Sarif) {
     [IO.File]::WriteAllText($sarifPath, $bundle.sarifJson, $utf8NoBom)
   }
   [IO.File]::WriteAllText($reportPath, $bundle.reportJson, $utf8NoBom)

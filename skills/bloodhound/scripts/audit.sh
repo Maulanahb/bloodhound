@@ -49,6 +49,24 @@ json_escape() {
   }'
 }
 
+# Zero-regex POSIX file:// URI percent-encoder (safe on Linux/macOS for spaces, #, %, UTF-8)
+file_uri() {
+  printf 'file://'
+  printf '%s' "$1" | LC_ALL=C od -An -tx1 -v | LC_ALL=C awk '
+    BEGIN {
+      keep = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/"
+      for (i = 0; i < 256; i++) map[sprintf("%02x", i)] = sprintf("%%%02X", i)
+      for (i = 32; i < 127; i++) {
+        c = sprintf("%c", i)
+        if (index(keep, c) > 0) map[sprintf("%02x", i)] = c
+      }
+    }
+    {
+      for (i = 1; i <= NF; i++) printf "%s", map[tolower($i)]
+    }
+  '
+}
+
 # Zero-regex awk base64 extractor (safe on BSD/macOS awk and multi-MB single lines)
 extract_b64_key() {
   _key=$1
@@ -338,6 +356,7 @@ fail_audit() {
 
   url_esc=$(printf '%s' "$url" | json_escape)
   err_esc=$(printf '%s' "$err_msg" | json_escape)
+  rm -f "$out_abs/desktop-light.png" "$out_abs/desktop-dark.png" "$out_abs/mobile-light.png"
 
   cat > "$out_abs/report.json" <<EOF
 {
@@ -399,9 +418,9 @@ done
 shots=""
 if [ "$no_shots" -eq 0 ]; then
   save_capture() {
-    extract_b64_key "base64" "$work/$1.json" | decode_b64 > "$out_abs/$2.png" ||
+    extract_b64_key "base64" "$work/$1.json" | decode_b64 > "$work/$2.png" ||
       fail_audit 6 "Cannot decode $2 screenshot"
-    check_png "$out_abs/$2.png" || fail_audit 6 "Invalid $2 screenshot"
+    check_png "$work/$2.png" || fail_audit 6 "Invalid $2 screenshot"
   }
   save_capture dl desktop-light
   save_capture dd desktop-dark
@@ -430,25 +449,40 @@ sarif_json=false
   printf '\n</script>\n'
 } > "$merge_html"
 
-write_result() {
-  blood-browser eval "file://$merge_html" --script "window.__AUDIT.$1" \
-    > "$out_abs/$2" 2> "$work/eval.err" || fail_audit 6 "Failed to assemble $2"
-  check_json "$out_abs/$2" "$3" || fail_audit 6 "Invalid $2 output"
+merge_uri=$(file_uri "$merge_html")
+
+stage_result() {
+  blood-browser eval "$merge_uri" --script "window.__AUDIT.$1" \
+    > "$work/$2" 2> "$work/eval.err" || fail_audit 6 "Failed to assemble $2"
+  check_json "$work/$2" "$3" || fail_audit 6 "Invalid $2 output"
 }
 
-write_result report report.json '"findings":'
+stage_result report report.json '"findings":'
 if [ "$emit_sarif" -eq 1 ]; then
-  write_result sarif report.sarif '"runs":'
+  stage_result sarif report.sarif '"runs":'
 fi
-blood-browser text "file://$merge_html" || fail_audit 6 "Failed to render summary"
-printf '\n'
-
+warn_count=0
 if [ "$fail_on_warnings" -eq 1 ]; then
-  warn_count=$(blood-browser eval "file://$merge_html" --script "window.__AUDIT.warningCount") ||
+  warn_count=$(blood-browser eval "$merge_uri" --script "window.__AUDIT.warningCount") ||
     fail_audit 6 "Cannot read warning count"
   case "$warn_count" in
     ''|*[!0-9]*) fail_audit 6 "Invalid warning count" ;;
-    0) ;;
-    *) exit 1 ;;
   esac
+fi
+blood-browser text "$merge_uri" > "$work/summary.txt" || fail_audit 6 "Failed to render summary"
+
+if [ "$no_shots" -eq 0 ]; then
+  cp "$work/desktop-light.png" "$out_abs/desktop-light.png"
+  cp "$work/desktop-dark.png" "$out_abs/desktop-dark.png"
+  cp "$work/mobile-light.png" "$out_abs/mobile-light.png"
+fi
+cp "$work/report.json" "$out_abs/report.json"
+if [ "$emit_sarif" -eq 1 ]; then
+  cp "$work/report.sarif" "$out_abs/report.sarif"
+fi
+cat "$work/summary.txt"
+printf '\n'
+
+if [ "$fail_on_warnings" -eq 1 ] && [ "$warn_count" -ne 0 ]; then
+  exit 1
 fi

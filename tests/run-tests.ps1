@@ -163,7 +163,8 @@ if ($cmd -eq "render") {
     }
   }
   if ($hasShots) {
-    $dataObj["screenshot"] = [ordered]@{ content_type = "image/png"; width = 8; height = 8; base64 = $pngB64 }
+    $shotB64 = if ($isMobile -and $target -match "badpng") { "bad" } else { $pngB64 }
+    $dataObj["screenshot"] = [ordered]@{ content_type = "image/png"; width = 8; height = 8; base64 = $shotB64 }
   }
   $envObj = [ordered]@{
     url = $target
@@ -400,6 +401,25 @@ exit 2
     } else {
       Fail-Test "audit contract $case" "rc=$rc"
     }
+  }
+
+  # Partial/corrupt PNG on later pass or merge failure must leave zero PNGs behind.
+  $pngFaultDir = Join-Path $tmp "png-fault"
+  & $audit -Url "https://badpng.example/" -OutDir $pngFaultDir -Sarif 2>$null | Out-Null
+  $pngFaultRc = $LASTEXITCODE
+  $pngFaultRep = [IO.File]::ReadAllText((Join-Path $pngFaultDir "report.json")) | ConvertFrom-Json
+  $pngFaultSar = [IO.File]::ReadAllText((Join-Path $pngFaultDir "report.sarif")) | ConvertFrom-Json
+  $pngLeft = @(Get-ChildItem -LiteralPath $pngFaultDir -Filter "*.png" -ErrorAction SilentlyContinue)
+  # Also ensure stale PNGs from an earlier success are cleared on fatal exit 6.
+  & $audit -Url "https://clean.example/" -OutDir $pngFaultDir -Sarif 2>$null | Out-Null
+  & $audit -Url "https://nullbundle.example/" -OutDir $pngFaultDir -Sarif 2>$null | Out-Null
+  $staleFaultRc = $LASTEXITCODE
+  $stalePngLeft = @(Get-ChildItem -LiteralPath $pngFaultDir -Filter "*.png" -ErrorAction SilentlyContinue)
+  if ($pngFaultRc -eq 6 -and $pngFaultRep.ok -eq $false -and $pngFaultSar.runs[0].results[0].ruleId -eq "BH000" -and
+      $pngLeft.Count -eq 0 -and $staleFaultRc -eq 6 -and $stalePngLeft.Count -eq 0) {
+    Pass-Test "audit contract badpng/nullbundle leaves no partial or stale PNGs"
+  } else {
+    Fail-Test "audit contract badpng/nullbundle" "rc=$pngFaultRc pngLeft=$($pngLeft.Count) staleRc=$staleFaultRc stalePngLeft=$($stalePngLeft.Count)"
   }
 
   # 9. diff.ps1 identical, different (-FailOverPercent 1.0), and -Ignore masking (-FailOverPercent 0)

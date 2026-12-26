@@ -134,6 +134,14 @@ for page, (rule, ids) in cases.items():
             assert finding["evidence"]["overflowPx"] > 0
 print("PASS: audit strict/default gates, single-pass regressions and deduplication")
 
+# Verify TMPDIR with spaces, # and % encodes cleanly into file:// merge URIs.
+special_tmp = work / "tmp #1 50%"
+special_tmp.mkdir()
+tmp_env = dict(os.environ, TMPDIR=str(special_tmp))
+rc, report, sarif, _ = audit("mobile", "special-tmp", strict=True, env=tmp_env)
+assert rc == 1 and report["ok"] is True and report["findings"][0]["ruleId"] == "BH016", (rc, report)
+print("PASS: POSIX merge URI preserves spaces, # and % in TMPDIR")
+
 # Inject failures at the CLI boundary after a success in the same output directory.
 shim = work / "blood-browser"
 shim.write_text("""#!/bin/sh
@@ -149,11 +157,19 @@ shim.chmod(0o700)
 for fault in ("mobile", "png", "count", "report"):
     env = dict(os.environ, REAL_BROWSER=shutil.which("blood-browser"), FAULT=fault,
                PATH=str(work) + os.pathsep + os.environ["PATH"])
-    assert audit("clean-dark", "stale")[0] == 0
-    rc, fatal, sarif, _ = audit("clean-dark", "stale", shots=(fault == "png"), env=env)
+    assert audit("clean-dark", "stale", shots=True)[0] == 0
+    rc, fatal, sarif, stdout = audit("clean-dark", "stale", shots=(fault in ("png", "count")), env=env)
     assert rc == 6 and fatal["ok"] is False and fatal["exitCode"] == 6, (fault, rc, fatal)
     assert [r["ruleId"] for r in sarif["results"]] == ["BH000"]
-print("PASS: audit failures replace stale success artifacts")
+    assert not list((work / "stale").glob("*.png")), (fault, list((work / "stale").glob("*.png")))
+    assert stdout == "", (fault, stdout)
+# Fresh output directory must also stay free of partial/0-byte PNGs on capture failure.
+png_env = dict(os.environ, REAL_BROWSER=shutil.which("blood-browser"), FAULT="png",
+               PATH=str(work) + os.pathsep + os.environ["PATH"])
+rc, fatal, sarif, stdout = audit("clean-dark", "fresh-png-fault", shots=True, env=png_env)
+assert rc == 6 and fatal["ok"] is False and stdout == ""
+assert not list((work / "fresh-png-fault").glob("*.png"))
+print("PASS: audit failures replace stale success artifacts and leave no partial PNGs")
 
 def normalized(output):
     rc, report, scan, _ = output
