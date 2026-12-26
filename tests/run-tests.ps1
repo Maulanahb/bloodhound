@@ -110,6 +110,10 @@ if ($cmd -eq "render") {
     [Console]::Error.WriteLine("blood-browser: page 1: connect_failed: could not connect to host")
     exit 4
   }
+  if (($isMobile -and $target -match "badmobile") -or ($isDark -and $target -match "baddark")) {
+    [Console]::Out.Write('{"data":{}}')
+    exit 0
+  }
   $isBuggy = $target -match "buggy"
   $warnings = @()
   $notes = @()
@@ -152,6 +156,9 @@ if ($cmd -eq "render") {
       layout = [ordered]@{ innerWidth = $(if ($isMobile) { 390 } else { 1280 }); scrollWidth = $(if ($isMobile) { 390 } else { 1280 }); overflowPx = 0; overflowOffenders = @() }
       theme = [ordered]@{ prefersDark = $isDark; rootBg = $effBg; bodyBg = "rgba(0, 0, 0, 0)"; bodyColor = $effFg; effectiveBg = $effBg; effectiveFg = $effFg; bgSource = "html"; colorScheme = "light dark" }
       botSignals = @()
+      observations = @($warnings | ForEach-Object {
+        @{ruleId="BH016";kind="contrast-light";message=$_;evidence=@{count=1;samples=@()}}
+      })
       warnings = $warnings
     }
   }
@@ -173,6 +180,45 @@ if ($cmd -eq "eval") {
   $harnessArg = $Rest[$Rest.Count - 1]
   $harnessPath = ([Uri]$harnessArg).LocalPath
   $html = [IO.File]::ReadAllText($harnessPath, [Text.Encoding]::UTF8)
+  if ($html -match '<script id="meta" type="application/json">(.*?)</script>') {
+    # Test the process boundary only. Native parity tests execute the actual JS.
+    $meta = $Matches[1] | ConvertFrom-Json
+    $blocks = foreach ($id in "dl","dd","ml") {
+      if ($html -notmatch ('<script id="' + $id + '" type="application/json">(.*?)</script>')) { exit 6 }
+      if ($Matches[1].Contains("<") -or $Matches[1].Contains($pngB64)) { exit 6 }
+      $Matches[1] | ConvertFrom-Json
+    }
+    $target = $blocks[0].url
+    if ($target -match "nullbundle") { Write-Output "null"; exit 0 }
+    $ids = @()
+    $warnings = @()
+    $passes = @("desktop-light","desktop-dark","mobile-light")
+    if ($target -match "buggy") {
+      $ids = @("BH005","BH016","BH016","BH017")
+      $warnings = @("noindex","light","dark","page did not settle")
+    } elseif ($target -match "mobile|dark|language") {
+      $ids = @("BH006")
+      if ($target -match "mobile") { $ids = @("BH016"); $passes = @("mobile-light") }
+      if ($target -match "dark") { $ids = @("BH014"); $passes = @("desktop-dark") }
+      $warnings = @("one issue")
+    }
+    $findings = @($ids | ForEach-Object { @{ruleId=$_;passes=$passes} })
+    $report = @{
+      ok=$true; schemaVersion="1.0"; findings=$findings; warnings=$warnings
+      screenshots=$meta.screenshots; seo=@{title="2026-01-01T00:00:00Z"}
+      coverage=@{passes=@($blocks | ForEach-Object { @{httpStatus=$_.status} })}
+      a11y=@{contrast=@{totalFailCount=2}}
+    }
+    $sarif = @{version="2.1.0"; runs=@(@{tool=@{driver=@{version=$meta.version}};results=$findings})}
+    $bundle = @{
+      reportJson=($report | ConvertTo-Json -Depth 10 -Compress)
+      sarifJson=($sarif | ConvertTo-Json -Depth 10 -Compress)
+      summary="Mock summary"; warningCount=$warnings.Count
+    }
+    if ($target -match "nocount") { $bundle.Remove("warningCount") }
+    [Console]::Out.Write(($bundle | ConvertTo-Json -Compress))
+    exit 0
+  }
   if ($html -notmatch '<script id="cfg" type="application/json">(.*?)</script>') { exit 6 }
   $cfg = $Matches[1] | ConvertFrom-Json
   $regions = @($cfg.ignore)
@@ -329,6 +375,30 @@ exit 2
     Pass-Test "audit.ps1 -NoScreenshots writes no PNGs"
   } else {
     Fail-Test "audit.ps1 -NoScreenshots" "rc=$nsRc pngs=$($nsPngs.Count)"
+  }
+
+  # Audit transport must preserve singleton arrays, literal titles and fatal artifacts.
+  $contractDir = Join-Path $tmp "audit #1 50%"
+  $audit = Join-Path $scriptsDir "audit.ps1"
+  foreach ($case in "mobile","dark","language","baddark","badmobile","nullbundle","nocount") {
+    & $audit -Url "https://$case.example/" -OutDir $contractDir -FailOnWarnings -NoScreenshots -Sarif 2>$null | Out-Null
+    $rc = $LASTEXITCODE
+    $raw = [IO.File]::ReadAllText((Join-Path $contractDir "report.json"))
+    $rep = $raw | ConvertFrom-Json
+    $sar = [IO.File]::ReadAllText((Join-Path $contractDir "report.sarif")) | ConvertFrom-Json
+    $expected = @{mobile="BH016"; dark="BH014"; language="BH006"}[$case]
+    if ($expected) {
+      $ok = $rc -eq 1 -and $rep.findings -is [array] -and $rep.findings.Count -eq 1 -and
+        $rep.findings[0].passes -is [array] -and $rep.findings[0].ruleId -eq $expected -and
+        $raw.Contains("2026-01-01T00:00:00Z") -and $sar.runs[0].results[0].ruleId -eq $expected
+    } else {
+      $ok = $rc -eq 6 -and $rep.ok -eq $false -and $rep.exitCode -eq 6 -and $sar.runs[0].results[0].ruleId -eq "BH000"
+    }
+    if ($ok -and !(Get-ChildItem -LiteralPath $contractDir -Filter ".audit-merge*" -Force)) {
+      Pass-Test "audit contract $case"
+    } else {
+      Fail-Test "audit contract $case" "rc=$rc"
+    }
   }
 
   # 9. diff.ps1 identical, different (-FailOverPercent 1.0), and -Ignore masking (-FailOverPercent 0)

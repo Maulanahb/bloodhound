@@ -53,74 +53,9 @@ function Test-PngArtifact {
   return $true
 }
 
-function Test-JsonArtifact {
-  param([string]$Path, [string]$RequiredKey)
-  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-    [Console]::Error.WriteLine("Error: missing JSON output: $Path")
-    return $false
-  }
-  $raw = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8)
-  $trimmed = $raw.Trim()
-  if (-not $trimmed -or $trimmed -eq "null") {
-    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-    [Console]::Error.WriteLine("Error: invalid JSON output (null/empty): $Path")
-    return $false
-  }
-  try {
-    $obj = $trimmed | ConvertFrom-Json
-  } catch {
-    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-    [Console]::Error.WriteLine("Error: malformed JSON output in ${Path}: $($_.Exception.Message)")
-    return $false
-  }
-  if ($null -eq $obj -or -not ($obj.PSObject.Properties.Name -contains $RequiredKey)) {
-    Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
-    [Console]::Error.WriteLine("Error: JSON output $Path missing required key '$RequiredKey'")
-    return $false
-  }
-  return $true
-}
-
+$auditVersion = "0.4.0"
 $ruleDefs = [ordered]@{
   BH000 = @{ name = "AuditFatalError";        text = "Fatal audit execution or network failure";        level = "error" }
-  BH001 = @{ name = "HttpErrorStatus";        text = "HTTP error response status (>= 400)";             level = "error" }
-  BH002 = @{ name = "AntiBotChallenge";       text = "Possible anti-bot or challenge interstitial page"; level = "warning" }
-  BH003 = @{ name = "TitleIssue";             text = "Missing or overly long HTML title element";       level = "warning" }
-  BH004 = @{ name = "MissingMetaDescription"; text = "Missing meta description tag";                    level = "warning" }
-  BH005 = @{ name = "NoindexTrap";            text = "Meta robots contains noindex directive";          level = "warning" }
-  BH006 = @{ name = "MissingHtmlLang";        text = "Missing lang attribute on html element";          level = "warning" }
-  BH007 = @{ name = "MissingViewport";        text = "Missing meta viewport tag";                       level = "warning" }
-  BH008 = @{ name = "HeadingHierarchy";       text = "Missing/multiple h1 or skipped heading level";    level = "warning" }
-  BH009 = @{ name = "MissingImageAlt";        text = "Image element missing alt attribute";             level = "warning" }
-  BH010 = @{ name = "BrokenImage";            text = "Image failed to load (naturalWidth = 0)";         level = "warning" }
-  BH011 = @{ name = "UnlabeledButton";        text = "Button missing accessible name";                  level = "warning" }
-  BH012 = @{ name = "UnlabeledInput";         text = "Form input missing accessible label";             level = "warning" }
-  BH013 = @{ name = "EmptyLink";              text = "Link missing text/label or valid href";           level = "warning" }
-  BH014 = @{ name = "HorizontalOverflow";     text = "Horizontal overflow detected at viewport width";  level = "warning" }
-  BH015 = @{ name = "SmallTapTarget";         text = "Mobile tap target smaller than 24x24 CSS pixels"; level = "warning" }
-  BH016 = @{ name = "LowColorContrast";       text = "Text color contrast below WCAG 2.1 AA threshold"; level = "warning" }
-  BH017 = @{ name = "RenderNote";             text = "Non-fatal page rendering or settling note";       level = "note" }
-}
-
-function Get-WarningRuleId {
-  param([string]$WarningText)
-  if ($WarningText.StartsWith("HTTP error status")) { return "BH001" }
-  if ($WarningText.StartsWith("Possible anti-bot")) { return "BH002" }
-  if ($WarningText.StartsWith("Missing <title>") -or $WarningText.StartsWith("Long <title>")) { return "BH003" }
-  if ($WarningText.StartsWith("Missing meta description")) { return "BH004" }
-  if ($WarningText.StartsWith("SEO trap:") -or $WarningText.Contains("noindex")) { return "BH005" }
-  if ($WarningText.StartsWith("Missing <html lang>")) { return "BH006" }
-  if ($WarningText.StartsWith("Missing meta viewport")) { return "BH007" }
-  if ($WarningText.StartsWith("Missing <h1>") -or $WarningText.StartsWith("Multiple <h1>") -or $WarningText.StartsWith("Skipped heading levels")) { return "BH008" }
-  if ($WarningText.Contains("missing alt")) { return "BH009" }
-  if ($WarningText.Contains("broken image")) { return "BH010" }
-  if ($WarningText.Contains("unlabeled button")) { return "BH011" }
-  if ($WarningText.Contains("unlabeled form input")) { return "BH012" }
-  if ($WarningText.Contains("empty/placeholder link")) { return "BH013" }
-  if ($WarningText.StartsWith("Horizontal overflow")) { return "BH014" }
-  if ($WarningText.Contains("mobile tap target")) { return "BH015" }
-  if ($WarningText.StartsWith("Low color contrast")) { return "BH016" }
-  return "BH017"
 }
 
 function Write-SarifFile {
@@ -166,7 +101,7 @@ function Write-SarifFile {
         tool    = [ordered]@{
           driver = [ordered]@{
             name           = "Bloodhound"
-            version        = "0.4.0"
+            version        = $auditVersion
             informationUri = "https://github.com/Maulanahb/bloodhound"
             rules          = $rules.ToArray()
           }
@@ -194,9 +129,11 @@ if (-not $bbCmd) {
 # Bypass cmd.exe wrapper when possible so raw JS passes cleanly (CSP-safe, no 8KB cmd limit).
 $bbExe = $bbCmd.Source
 $bbPrefix = @()
+$isWsl = $false
 if ($bbExe -match '\.(cmd|bat)$') {
   $shimText = Get-Content -LiteralPath $bbExe -Raw
   if ($shimText -match 'wsl\.exe\s+-d\s+(\S+)\s+--(?:exec)?\s+(\S+)') {
+    $isWsl = $true
     $bbExe = "wsl.exe"
     $bbPrefix = @("-d", $Matches[1], "--exec", $Matches[2])
   } else {
@@ -224,7 +161,7 @@ if (-not (Test-Path -LiteralPath $checksFile)) {
   [Console]::Error.WriteLine("Missing audit-checks.js at $checksFile")
   exit 1
 }
-$scriptExpr = ((Get-Content -LiteralPath $checksFile) | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith("//") }) -join " "
+$scriptExpr = ((Get-Content -Encoding UTF8 -LiteralPath $checksFile) | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith("//") }) -join " "
 
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $resolvedOut = (Resolve-Path -LiteralPath $OutDir).Path
@@ -293,254 +230,117 @@ foreach ($p in $passes) {
 }
 
 $reportPath = Join-Path $resolvedOut "report.json"
-$sarifPath  = Join-Path $resolvedOut "report.sarif"
-$utf8NoBom  = New-Object Text.UTF8Encoding($false)
+$sarifPath = Join-Path $resolvedOut "report.sarif"
+$utf8NoBom = New-Object Text.UTF8Encoding($false)
 
-if ($maxRc -ne 0) {
-  $errorKind = switch ($maxRc) {
+function Write-AuditFailure {
+  param([int]$Code, [string]$Detail)
+  $kind = switch ($Code) {
     4 { "load_or_network_error" }
     5 { "timeout" }
     6 { "render_or_script_error" }
     default { "audit_error" }
   }
-  $errMsg = ""
-  foreach ($p in ($passes | Where-Object { $_.ExitCode -eq $maxRc })) {
-    $line = ($p.StdErr -split "\r?\n" | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -First 1)
-    if ($line) { $errMsg = $line; break }
-  }
-  if (-not $errMsg) {
-    foreach ($p in $passes) {
-      $line = ($p.StdErr -split "\r?\n" | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -First 1)
-      if ($line) { $errMsg = $line; break }
-    }
-  }
-  if (-not $errMsg) { $errMsg = "blood-browser exited with code $maxRc" }
-
-  $errReport = [ordered]@{
-    ok          = $false
-    url         = $Url
-    exitCode    = $maxRc
-    errorKind   = $errorKind
-    error       = $errMsg
-    httpStatus  = 0
-    warnings    = @("Audit failed (exit $maxRc): $errMsg")
+  $message = "Audit failed (exit ${Code}): $Detail"
+  $failure = [ordered]@{
+    ok = $false
+    schemaVersion = "1.0"
+    url = $Url
+    exitCode = $Code
+    errorKind = $kind
+    error = $Detail
+    httpStatus = 0
+    warnings = @($message)
     screenshots = @()
   }
-  [IO.File]::WriteAllText($reportPath, ($errReport | ConvertTo-Json -Depth 6), $utf8NoBom)
+  [IO.File]::WriteAllText($reportPath, ($failure | ConvertTo-Json -Depth 6), $utf8NoBom)
   if ($Sarif) {
-    Write-SarifFile -Path $sarifPath -TargetUrl $Url -Entries @(@{ RuleId = "BH000"; Message = "Audit failed (exit $maxRc): $errMsg" }) -Encoding $utf8NoBom
+    Write-SarifFile -Path $sarifPath -TargetUrl $Url -Entries @(@{RuleId="BH000"; Message=$message}) -Encoding $utf8NoBom
   }
+  [Console]::Error.WriteLine($message)
+}
 
-  [Console]::Error.WriteLine("=== Bloodhound Audit FAILED ===")
-  [Console]::Error.WriteLine("URL    : $Url")
-  [Console]::Error.WriteLine("Exit   : $maxRc ($errorKind)")
-  [Console]::Error.WriteLine("Error  : $errMsg")
-  [Console]::Error.WriteLine("Report : $reportPath")
-  if ($Sarif) { [Console]::Error.WriteLine("SARIF  : $sarifPath") }
+function Get-MergeUri {
+  param([string]$Path)
+  if ($isWsl -and $Path -match '^([A-Za-z]):\\(.*)$') {
+    $drive = $Matches[1].ToLowerInvariant()
+    $segments = $Matches[2].Split('\') | ForEach-Object { [Uri]::EscapeDataString($_) }
+    return "file:///mnt/$drive/" + ($segments -join '/')
+  }
+  return ([Uri]::new($Path)).AbsoluteUri
+}
+
+if ($maxRc -ne 0) {
+  $reason = $passes | Where-Object { $_.ExitCode -eq $maxRc -and $_.StdErr } |
+    ForEach-Object { $_.StdErr.Trim() -split "\r?\n" } | Select-Object -First 1
+  if (!$reason) { $reason = "blood-browser exited with code $maxRc" }
+  Write-AuditFailure $maxRc $reason
   exit $maxRc
 }
 
+$mergePath = Join-Path $resolvedOut (".audit-merge-" + [guid]::NewGuid().ToString("N") + ".html")
 try {
-  $dlRes = $pDL.StdOut | ConvertFrom-Json
-  $ddRes = $pDD.StdOut | ConvertFrom-Json
-  $mlRes = $pML.StdOut | ConvertFrom-Json
+  $screenshots = @()
+  $blocks = @()
+  $ids = @("dl", "dd", "ml")
+  for ($i = 0; $i -lt $passes.Count; $i++) {
+    $pass = $passes[$i]
+    $raw = $pass.StdOut
+    $envelope = $raw | ConvertFrom-Json
+    if ($null -eq $envelope.data.data -or $envelope.data.data.observations -isnot [array]) {
+      throw "Invalid render envelope for $($pass.Label)"
+    }
+    if (!$NoScreenshots) {
+      $path = Join-Path $resolvedOut ($pass.Label + ".png")
+      $encoded = $envelope.data.screenshot.base64
+      if (!$encoded) { throw "Missing screenshot for $($pass.Label)" }
+      [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($encoded))
+      if (!(Test-PngArtifact $path)) { throw "Invalid screenshot for $($pass.Label)" }
+      $screenshots += $path
+      $raw = $raw.Replace($encoded, "")
+    }
+    # Preserve date-like text and singleton arrays in the original render JSON.
+    $blocks += '<script id="' + $ids[$i] + '" type="application/json">' + $raw.Replace('<', '\u003c') + '</script>'
+  }
+  $meta = @{
+    outAbs = $resolvedOut
+    reportPath = $reportPath
+    sarifPath = $sarifPath
+    screenshots = $screenshots
+    failOnWarnings = [bool]$FailOnWarnings
+    emitSarif = [bool]$Sarif
+    version = $auditVersion
+  } | ConvertTo-Json -Compress -Depth 4
+  $blocks += '<script id="meta" type="application/json">' + $meta.Replace('<', '\u003c') + '</script>'
+  $scriptText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "audit-report.js"))
+  $html = '<!doctype html><meta charset="utf-8"><pre id="summary"></pre>' +
+    ($blocks -join "") + '<script>' + $scriptText + '</script>'
+  [IO.File]::WriteAllText($mergePath, $html, $utf8NoBom)
+
+  $expr = "({reportJson:JSON.stringify(window.__AUDIT.report),sarifJson:JSON.stringify(window.__AUDIT.sarif),summary:window.__AUDIT.summary,warningCount:window.__AUDIT.warningCount})"
+  $job = Start-BBAsync @("eval", "--script", $expr, (Get-MergeUri $mergePath))
+  $result = Complete-BBPass $job "merge"
+  if ($result.ExitCode -ne 0) { throw "Report evaluation failed. $($result.StdErr)" }
+  $bundle = $result.StdOut | ConvertFrom-Json
+  $report = $bundle.reportJson | ConvertFrom-Json
+  if ($report.ok -ne $true -or $report.findings -isnot [array] -or $report.warnings -isnot [array] -or
+      $null -eq $bundle.warningCount -or $bundle.warningCount -ne $report.warnings.Count -or
+      $bundle.warningCount -ne $report.findings.Count -or !$bundle.summary) {
+    throw "Invalid audit report or warning count"
+  }
+  if ($Sarif) {
+    $scan = $bundle.sarifJson | ConvertFrom-Json
+    if ($scan.version -ne "2.1.0" -or $scan.runs[0].results -isnot [array] -or
+        $scan.runs[0].results.Count -ne $bundle.warningCount) { throw "Invalid SARIF results" }
+    [IO.File]::WriteAllText($sarifPath, $bundle.sarifJson, $utf8NoBom)
+  }
+  [IO.File]::WriteAllText($reportPath, $bundle.reportJson, $utf8NoBom)
+  Write-Host $bundle.summary
 } catch {
-  [Console]::Error.WriteLine("Error: failed to parse blood-browser JSON output: $($_.Exception.Message)")
-  if ($Sarif) {
-    Write-SarifFile -Path $sarifPath -TargetUrl $Url -Entries @(@{ RuleId = "BH000"; Message = "Audit failed (exit 6): failed to parse JSON output" }) -Encoding $utf8NoBom
-  }
+  Write-AuditFailure 6 $_.Exception.Message
   exit 6
+} finally {
+  Remove-Item -LiteralPath $mergePath -Force -ErrorAction SilentlyContinue
 }
-if ($null -eq $dlRes -or $null -eq $ddRes -or $null -eq $mlRes -or $null -eq $dlRes.data -or $null -eq $dlRes.data.data) {
-  [Console]::Error.WriteLine("Error: invalid or empty render JSON envelope from blood-browser")
-  if ($Sarif) {
-    Write-SarifFile -Path $sarifPath -TargetUrl $Url -Entries @(@{ RuleId = "BH000"; Message = "Audit failed (exit 6): invalid render JSON envelope" }) -Encoding $utf8NoBom
-  }
-  exit 6
-}
-
-$screenshots = @()
-if (-not $NoScreenshots) {
-  $shotPairs = @(
-    @($dlRes, "desktop-light.png"),
-    @($ddRes, "desktop-dark.png"),
-    @($mlRes, "mobile-light.png")
-  )
-  $shotsOk = $true
-  foreach ($pair in $shotPairs) {
-    $dest = Join-Path $resolvedOut $pair[1]
-    $b64 = if ($pair[0].data.screenshot) { $pair[0].data.screenshot.base64 } else { "" }
-    if (-not $b64) {
-      [Console]::Error.WriteLine("Error: missing screenshot base64 payload for $($pair[1])")
-      $shotsOk = $false
-      continue
-    }
-    [IO.File]::WriteAllBytes($dest, [Convert]::FromBase64String($b64))
-    if (-not (Test-PngArtifact $dest)) {
-      $shotsOk = $false
-    } else {
-      $screenshots += $dest
-    }
-  }
-  if (-not $shotsOk) {
-    if ($Sarif) {
-      Write-SarifFile -Path $sarifPath -TargetUrl $Url -Entries @(@{ RuleId = "BH000"; Message = "Audit failed (exit 6): invalid or corrupt PNG capture" }) -Encoding $utf8NoBom
-    }
-    exit 6
-  }
-}
-
-$d  = $dlRes.data.data
-$dd = $ddRes.data.data
-$m  = $mlRes.data.data
-
-$dlMs = if ($dlRes.timings.total) { [math]::Round($dlRes.timings.total / 1000, 1) } else { 0 }
-$ddMs = if ($ddRes.timings.total) { [math]::Round($ddRes.timings.total / 1000, 1) } else { 0 }
-$mlMs = if ($mlRes.timings.total) { [math]::Round($mlRes.timings.total / 1000, 1) } else { 0 }
-
-$darkChanged = ($d.theme.effectiveBg -ne $dd.theme.effectiveBg) `
-  -or ($d.theme.effectiveFg -ne $dd.theme.effectiveFg) `
-  -or ($d.theme.rootBg -ne $dd.theme.rootBg) `
-  -or ($d.theme.bodyBg -ne $dd.theme.bodyBg)
-
-$noteGroups = New-Object System.Collections.Specialized.OrderedDictionary ([System.StringComparer]::Ordinal)
-foreach ($entry in @(
-  @("desktop-light", $dlRes.notes),
-  @("desktop-dark",  $ddRes.notes),
-  @("mobile-light",  $mlRes.notes)
-)) {
-  $passName = $entry[0]
-  foreach ($raw in @($entry[1])) {
-    $n = if ($null -ne $raw) { ([string]$raw).Trim() } else { "" }
-    if (-not $n) { continue }
-    if (-not $noteGroups.Contains($n)) {
-      $noteGroups.Add($n, [System.Collections.Generic.List[string]]::new())
-    }
-    $list = $noteGroups[$n]
-    if (-not $list.Contains($passName)) { $list.Add($passName) }
-  }
-}
-$notes = [System.Collections.Generic.List[string]]::new()
-$noteWarnings = [System.Collections.Generic.List[string]]::new()
-foreach ($k in $noteGroups.Keys) {
-  $passList = $noteGroups[$k]
-  if ($passList.Count -eq 3) {
-    $notes.Add([string]$k)
-    $noteWarnings.Add("Render note: $k")
-  } else {
-    $joined = $passList -join ", "
-    $notes.Add("$k [$joined]")
-    $noteWarnings.Add("Render note ($joined): $k")
-  }
-}
-
-$warnings = [System.Collections.Generic.List[string]]::new()
-if ($dlRes.status -ge 400) { $warnings.Add("HTTP error status $($dlRes.status)") }
-foreach ($w in @($d.warnings)) { if ($w) { $warnings.Add([string]$w) } }
-foreach ($w in @($dd.warnings)) {
-  if ($w -and $w.StartsWith("Low color contrast (dark):")) { $warnings.Add([string]$w) }
-}
-foreach ($w in @($m.warnings)) {
-  if ($w -and ($w -like "Horizontal overflow*" -or $w -like "*mobile tap target*")) {
-    $warnings.Add([string]$w)
-  }
-}
-foreach ($nw in $noteWarnings) { $warnings.Add([string]$nw) }
-
-$lightContrast = $d.a11y.contrast
-$darkContrast  = $dd.a11y.contrast
-$contrastTotal = [int]$lightContrast.failCount + [int]$darkContrast.failCount
-
-$report = [ordered]@{
-  ok          = $true
-  url         = $dlRes.url
-  httpStatus  = $dlRes.status
-  renderMs    = [ordered]@{ desktopLight = $dlMs; desktopDark = $ddMs; mobileLight = $mlMs }
-  notes       = @($notes)
-  seo         = $d.seo
-  headings    = $d.headings
-  landmarks   = $d.landmarks
-  a11y        = [ordered]@{
-    totalImages            = $d.a11y.totalImages
-    missingAltCount        = $d.a11y.missingAltCount
-    missingAltSamples      = $d.a11y.missingAltSamples
-    brokenImagesCount      = $d.a11y.brokenImagesCount
-    brokenImageSamples     = $d.a11y.brokenImageSamples
-    unlabeledButtonsCount  = $d.a11y.unlabeledButtonsCount
-    unlabeledButtonSamples = $d.a11y.unlabeledButtonSamples
-    unlabeledInputsCount   = $d.a11y.unlabeledInputsCount
-    unlabeledInputSamples  = $d.a11y.unlabeledInputSamples
-    totalLinks             = $d.a11y.totalLinks
-    emptyLinksCount        = $d.a11y.emptyLinksCount
-    smallTapTargetsCount   = $m.a11y.smallTapTargetsCount
-    smallTapTargetSamples  = $m.a11y.smallTapTargetSamples
-    contrast               = [ordered]@{
-      light          = $lightContrast
-      dark           = $darkContrast
-      totalFailCount = $contrastTotal
-    }
-  }
-  theme       = [ordered]@{
-    respondsToDarkMode = $darkChanged
-    light              = $d.theme
-    dark               = $dd.theme
-  }
-  layout      = [ordered]@{
-    desktop = $d.layout
-    mobile  = $m.layout
-  }
-  botSignals  = $d.botSignals
-  warnings    = @($warnings)
-  screenshots = @($screenshots)
-}
-
-[IO.File]::WriteAllText($reportPath, ($report | ConvertTo-Json -Depth 10), $utf8NoBom)
-if (-not (Test-JsonArtifact $reportPath "seo")) { exit 6 }
-
-if ($Sarif) {
-  $sarifEntries = foreach ($w in $warnings) {
-    @{ RuleId = (Get-WarningRuleId $w); Message = $w }
-  }
-  Write-SarifFile -Path $sarifPath -TargetUrl $report.url -Entries @($sarifEntries) -Encoding $utf8NoBom
-  if (-not (Test-JsonArtifact $sarifPath "runs")) { exit 6 }
-}
-
-# Concise, token-light summary
-Write-Host "=== Bloodhound Audit (Parallel Single-Pass) ==="
-Write-Host "URL      : $($report.url) (HTTP $($report.httpStatus))"
-Write-Host "Render   : desktop ${dlMs}ms | dark ${ddMs}ms | mobile ${mlMs}ms"
-Write-Host "Title    : $($d.seo.title) ($($d.seo.titleLength) chars) | lang='$($d.seo.lang)' | robots='$($d.seo.robots)'"
-Write-Host "Headings : h1=$($d.headings.h1Count) total=$($d.headings.totalHeadings) skipped=$($d.headings.skippedLevels.Count)"
-Write-Host "A11y     : imgs=$($d.a11y.totalImages) (no-alt=$($d.a11y.missingAltCount), broken=$($d.a11y.brokenImagesCount)) | btn=$($d.a11y.unlabeledButtonsCount) | input=$($d.a11y.unlabeledInputsCount) | links=$($d.a11y.emptyLinksCount) | small-tap=$($m.a11y.smallTapTargetsCount) | contrast-fail=$($lightContrast.failCount)/$($darkContrast.failCount)"
-Write-Host "DarkMode : responds=$darkChanged (light bg='$($d.theme.effectiveBg)' fg='$($d.theme.effectiveFg)' -> dark bg='$($dd.theme.effectiveBg)' fg='$($dd.theme.effectiveFg)')"
-Write-Host "Overflow : desktop=+$($d.layout.overflowPx)px | mobile=+$($m.layout.overflowPx)px"
-if ($m.layout.overflowOffenders.Count -gt 0) {
-  Write-Host "  Mobile offenders : $($m.layout.overflowOffenders -join ', ')"
-}
-if ($m.a11y.smallTapTargetSamples.Count -gt 0) {
-  Write-Host "  Small tap targets: $($m.a11y.smallTapTargetSamples -join ', ')"
-}
-if ($contrastTotal -gt 0) {
-  $inv = [Globalization.CultureInfo]::InvariantCulture
-  $lf = (@($lightContrast.failures) | ForEach-Object { "$($_.selector)($(([double]$_.ratio).ToString('0.00', $inv)):1)" }) -join ", "
-  $df = (@($darkContrast.failures)  | ForEach-Object { "$($_.selector)($(([double]$_.ratio).ToString('0.00', $inv)):1)" }) -join ", "
-  Write-Host "  Contrast fails   : light=[$lf] dark=[$df]"
-}
-if ($warnings.Count -eq 0) {
-  Write-Host "Warnings : NONE (clean pass)"
-} else {
-  Write-Host "Warnings ($($warnings.Count)):"
-  foreach ($w in $warnings) { Write-Host "  - $w" }
-}
-Write-Host "Report   : $reportPath"
-if ($Sarif) {
-  Write-Host "SARIF    : $sarifPath"
-}
-if ($screenshots.Count -gt 0) {
-  Write-Host "Captures : $($screenshots.Count) PNGs in $resolvedOut"
-}
-if ($FailOnWarnings -and $warnings.Count -gt 0) {
-  Write-Host "FAIL     : $($warnings.Count) warning(s) found (-FailOnWarnings)"
-  exit 1
-}
+if ($FailOnWarnings -and $bundle.warningCount -gt 0) { exit 1 }
 exit 0
