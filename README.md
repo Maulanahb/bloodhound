@@ -1,5 +1,8 @@
 # Bloodhound — Zero-Chromium Web QA, Visual Diff & Scraping Skill
 
+[![CI](https://github.com/Maulanahb/bloodhound/actions/workflows/ci.yml/badge.svg)](https://github.com/Maulanahb/bloodhound/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
 An ultra-light, **zero-dependency** Agent Skill & Cross-Agent Plugin powered by [Blood Browser](https://github.com/context-dot-dev/blood-browser) — the ~26 MB single-file headless browser written from scratch in [Blood](https://blood-lang.org) (no Chromium, ~10 MB RAM, ~20 ms launch).
 
 Built to the [Agent Skills](https://agentskills.io) open standard: works across **Antigravity**, **Claude Code**, **OpenAI Codex**, **T3 Code (ACP)**, **Cursor**, **OpenCode**, **Windsurf**, and 70+ coding agents.
@@ -11,7 +14,7 @@ Built to the [Agent Skills](https://agentskills.io) open standard: works across 
 AI coding agents burn gigabytes of RAM and thousands of tokens spinning up Chromium or dumping raw HTML. **Bloodhound** sniffs out web issues and extracts clean data with **zero external dependencies** (no `node_modules`, no Python, no Playwright, no ImageMagick):
 
 1. **Token-Smart Mode Routing & Honest Escalation Matrix** — routes automatically to `--prefer-markdown`, nested typed `extract --spec`, `tables --format csv`, CLI `--actions`, or parallel `-j` crawling, while clearly telling agents when to escalate (Cloudflare Turnstile, WebGL, media playback).
-2. **Parallel Single-Pass Web QA Audit (`audit.ps1` / `audit.sh`)** — runs **3 concurrent single-pass `render --outputs screenshot,data`** loads (**2.48× faster** at 0 ms local latency: 62 ms → 25 ms; **4.70× faster** at 150 ms simulated latency: 822 ms → 175 ms; median of 5 runs via [bench/bench.sh](./bench/bench.sh) on WSL2 Ubuntu with `blood-browser 0.1.1`) capturing deterministic **Desktop Light, Desktop Dark, and Mobile** PNGs while checking:
+2. **Parallel Single-Pass Web QA Audit (`audit.ps1` / `audit.sh`)** — runs **3 concurrent single-pass `render --outputs screenshot,data`** loads (**2.48× faster** at 0 ms local latency: 62 ms → 25 ms; **4.70× faster** at 150 ms simulated latency: 822 ms → 175 ms; median of 5 runs via [bench/bench.sh](./bench/bench.sh) on WSL2 Ubuntu with `blood-browser 0.1.1` — exact speedup varies by host CPU and network) capturing deterministic **Desktop Light, Desktop Dark, and Mobile** PNGs while checking:
    - SEO (`title`, meta description, canonical, `<html lang>`, `viewport`, OG, JSON-LD, `noindex` traps)
    - Headings (`h1` count, skipped levels) & landmarks
    - Accessibility (broken images `naturalWidth === 0`, missing `alt`, unlabeled buttons/inputs including placeholder-only inputs, empty links, **mobile tap targets `<24px`**)
@@ -47,7 +50,7 @@ Install **Blood Browser** first:
 
 ## Install Bloodhound
 
-### Option 1: Universal Agent Skills CLI (78+ Agents)
+### Option 1: Universal Agent Skills CLI (70+ Coding Agents)
 ```sh
 npx skills add Maulanahb/bloodhound
 ```
@@ -135,6 +138,7 @@ bloodhound/
         └── doctor.sh / doctor.ps1         # Host, WSL2 wrapper, fonts, TLS roots & MCP check
 ```
 
-## License
+## Changelog & License
 
-MIT
+- Release history: [CHANGELOG.md](./CHANGELOG.md)
+- License: [MIT](./LICENSE)
