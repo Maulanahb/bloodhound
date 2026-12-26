@@ -53,7 +53,7 @@ function Test-PngArtifact {
   return $true
 }
 
-$auditVersion = "0.4.0"
+$auditVersion = "0.5.0"
 $ruleDefs = [ordered]@{
   BH000 = @{ name = "AuditFatalError";        text = "Fatal audit execution or network failure";        level = "error" }
 }

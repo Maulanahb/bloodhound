@@ -2,7 +2,11 @@
 
 All notable changes to **Bloodhound** are documented in this file.
 
-## Unreleased
+## [0.5.0] - 2026-12-27
+
+- Added structured findings with rule IDs, confidence, severity, evidence and affected views. Added per-view HTTP status and contrast coverage in report schema 1.0.
+- Shell and PowerShell share one report builder. Mobile-only and dark-only warnings now reach the CLI, JSON, SARIF and strict CI gate. Matching observations share a single result.
+- Preserved desktop contrast totals. Report assembly failures replace stale success reports with an execution error. SARIF uses the detector rule ID even when a render note contains text such as `noindex`.
 
 - Shell and PowerShell share the same pixel comparison. The CI gate and JSON report use the unrounded percentage of unmasked pixels.
 - Contrast checks continue past 150 eligible elements. Link checks resolve `aria-labelledby` and reject image-only links with empty alternatives.

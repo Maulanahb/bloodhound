@@ -126,6 +126,31 @@ npx skills add Maulanahb/bloodhound
 
 The audit checks eligible text throughout the DOM and reports the five lowest failing ratios per mode. Inspect `checkedCount`, `skippedCount` and `failCount` in `a11y.contrast.light` and `dark`. Complex backgrounds, blending and other indeterminate cases may be skipped. Link-name checks cover text, ARIA labels and references, image alternatives, and title fallback. These heuristics cannot certify WCAG conformance or replace an accessibility tree review.
 
+#### Reading the report in 0.5.0
+
+Check `ok` first. A completed audit can have findings and still return `ok: true`. With the warning gate enabled, any finding in any view causes exit 1, including a render note. By default completed audits return 0. A failed audit writes `ok: false` and, when requested, a BH000 SARIF error.
+
+`report.json` keeps the original fields and adds `schemaVersion: "1.0"`, `findings` and `coverage.passes`. Each finding names the rule, kind, severity, confidence, affected views and evidence. One group may represent many elements. The count covers all detections in that view and up to five samples are shown. The same rule, kind and evidence across views produce one warning and one SARIF result.
+
+For example, text that becomes hard to read only on a phone produces a finding like this one.
+
+```json
+{
+  "ruleId": "BH016",
+  "kind": "contrast-light",
+  "severity": "warning",
+  "confidence": "medium",
+  "message": "Low color contrast (light): 1 text element(s) below WCAG AA (lowest 1.16:1 on p#price)",
+  "passes": ["mobile-light"],
+  "evidence": {
+    "count": 1,
+    "samples": [{"selector": "p#price", "ratio": 1.16, "required": 4.5}]
+  }
+}
+```
+
+Use `ruleId` and `kind` for automation. Read `coverage.passes` for each view's HTTP status and contrast counts. The legacy `a11y.contrast.totalFailCount` still sums the two desktop views. It can be zero in the mobile example above. Previously hidden mobile and dark-mode issues can now fail CI.
+
 #### GitHub Code Scanning (SARIF 2.1.0)
 ```yaml
 - name: Run Bloodhound QA audit
@@ -187,6 +212,7 @@ bloodhound/
     │   ├── cli-cheatsheet.md              # Verified CLI flags, --actions, extract, serve, exit codes
     │   └── mcp-and-scripts.md             # 24 MCP tools, zero-LLM recorder & run templates
     └── scripts/
+        ├── audit-report.js                # Shared findings, coverage, summary and SARIF
         ├── audit.sh / audit.ps1           # Parallel 3-pass visual + SEO + a11y + contrast + SARIF audit
         ├── audit-checks.js                # Zero-dep in-page DOM/contrast/layout/anti-bot/tap-target checks
         ├── diff.sh / diff.ps1             # Zero-dep 2D Canvas pixel diff with --ignore masks

@@ -340,6 +340,7 @@ s13_rc=0
   sh "$repo_dir/install.sh" --project >/dev/null
   for target in .agents .claude; do
     installed="$s13_dir/$target/skills/bloodhound"
+    [ -s "$installed/scripts/audit-report.js" ] || exit 1
     [ -f "$installed/SKILL.md" ] && [ -s "$installed/scripts/diff-pixels.js" ] || exit 1
   done
   sh "$repo_dir/install.sh" --project --uninstall >/dev/null
@@ -421,7 +422,7 @@ for s in (s1, s2):
     assert s.get("$schema") == "https://json.schemastore.org/sarif-2.1.0.json", s
     assert s.get("version") == "2.1.0", s
     drv = s["runs"][0]["tool"]["driver"]
-    assert drv["name"] == "Bloodhound" and drv["version"] == "0.4.0", drv
+    assert drv["name"] == "Bloodhound" and drv["version"] == "0.5.0", drv
     for res in s["runs"][0]["results"]:
         loc = res["locations"][0]["physicalLocation"]
         assert loc["artifactLocation"]["uri"] == "report.json", loc
@@ -492,6 +493,6 @@ else
   fail_msg "S19 threshold equality" "expected 6.25% to pass"
 fi
 
-python3 "$repo_dir/tests/audit-contract.py" "$base_url" "$work"
+python3 "$repo_dir/tests/audit-contract.py" "$base_url" "$work" "$dead_port"
 echo "=== Summary: $passed passed, $failed failed ==="
 [ "$failed" -eq 0 ]

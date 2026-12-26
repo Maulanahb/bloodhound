@@ -290,6 +290,7 @@ exit 2
   foreach ($target in ".agents", ".claude") {
     $skill = Join-Path $projDir "$target\skills\bloodhound"
     if (-not (Test-Path -LiteralPath (Join-Path $skill "SKILL.md")) -or
+        -not (Test-Path -LiteralPath (Join-Path $skill "scripts\audit-report.js")) -or
         -not (Test-Path -LiteralPath (Join-Path $skill "scripts\diff-pixels.js"))) {
       $installed = $false
     }
@@ -345,7 +346,7 @@ exit 2
   $cleanRep = Get-Content -LiteralPath (Join-Path $cleanDir "report.json") -Raw | ConvertFrom-Json
   $cleanSarif = Get-Content -LiteralPath (Join-Path $cleanDir "report.sarif") -Raw | ConvertFrom-Json
   if ($cleanRc -eq 0 -and $cleanRep.ok -eq $true -and $cleanRep.warnings.Count -eq 0 -and
-      $cleanSarif.runs[0].tool.driver.version -eq "0.4.0" -and $cleanRep.screenshots.Count -eq 3) {
+      $cleanSarif.runs[0].tool.driver.version -eq "0.5.0" -and $cleanRep.screenshots.Count -eq 3) {
     Pass-Test "audit.ps1 clean (-FailOnWarnings -Sarif -> exit 0)"
   } else {
     Fail-Test "audit.ps1 clean" "rc=$cleanRc warnings=$($cleanRep.warnings.Count) ver=$($cleanSarif.runs[0].tool.driver.version)"

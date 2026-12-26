@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 scripts = Path(__file__).resolve().parents[1] / "skills/bloodhound/scripts"
-base_url, work_dir = sys.argv[1:]
+base_url, work_dir, dead_port = sys.argv[1:]
 work = Path(work_dir)
 checks = (scripts / "audit-checks.js").read_text(encoding="utf-8").replace("\n", " ")
 
@@ -55,8 +55,6 @@ def merge(envelopes):
                            "window.__AUDIT || null"], capture_output=True, text=True)
     return json.loads(proc.stdout) if proc.returncode == 0 else None
 
-
-
 passes = [deepcopy(clean) for _ in range(3)]
 assert merge(passes)["report"]["findings"] == []
 for index, envelope in enumerate(passes):
@@ -92,7 +90,7 @@ print("PASS: shared report grouping, status, note identity and validation")
 
 def audit(page, name, strict=True, shots=False, shell="sh", env=None):
     path = work / name
-    url = f"{base_url}/{page}.html"
+    url = f"http://127.0.0.1:{dead_port}/" if page == "unreachable" else f"{base_url}/{page}.html"
     if shell == "sh":
         cmd = ["sh", str(scripts / "audit.sh"), "--sarif", "--settle-ms", "200"]
         if strict:
@@ -156,3 +154,32 @@ for fault in ("mobile", "png", "count", "report"):
     assert rc == 6 and fatal["ok"] is False and fatal["exitCode"] == 6, (fault, rc, fatal)
     assert [r["ruleId"] for r in sarif["results"]] == ["BH000"]
 print("PASS: audit failures replace stale success artifacts")
+
+def normalized(output):
+    rc, report, scan, _ = output
+    report.pop("renderMs", None)
+    report["screenshots"] = [Path(path).name for path in report["screenshots"]]
+    # The operating system supplies the fatal error text.
+    if not report["ok"]:
+        assert len(scan["results"]) == 1 and scan["results"][0]["ruleId"] == "BH000"
+        return rc, report["exitCode"], report["errorKind"], scan["results"][0]["level"]
+    return rc, report, scan
+
+
+if shutil.which("pwsh"):
+    for page in (*cases, "clean-dark", "buggy", "date", "injection", "unreachable"):
+        shots = page == "clean-dark"
+        unix = normalized(audit(page, "shell #1 50%", shots=shots))
+        ps = normalized(audit(page, "pwsh #1 50%", shots=shots, shell="pwsh"))
+        assert unix == ps, (page, unix, ps)
+        if page == "unreachable":
+            assert unix[:3] == (4, 4, "load_or_network_error")
+            continue
+        assert unix[1]["ok"], (page, unix)
+        if page == "date":
+            assert unix[1]["seo"]["title"] == "2026-01-01T00:00:00Z"
+        if shots:
+            assert len(unix[1]["screenshots"]) == 3
+    print("PASS: parity between native POSIX and PowerShell reports")
+else:
+    print("SKIP: native PowerShell parity (pwsh unavailable)")

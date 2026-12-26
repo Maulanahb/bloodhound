@@ -4,7 +4,7 @@
 # Injection-safe: untrusted page JSON is never shell-interpolated.
 # Usage: audit.sh [--no-screenshots] [--fail-on-warnings] [--sarif] [--settle-ms MS] [--timeout MS] URL [OUT_DIR]
 set -eu
-version="0.4.0"
+version="0.5.0"
 
 usage() {
   echo "Usage: audit.sh [--no-screenshots] [--fail-on-warnings] [--sarif] [--settle-ms MS] [--timeout MS] URL [OUT_DIR]"

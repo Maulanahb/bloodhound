@@ -9,7 +9,7 @@ description: >-
   `blood-browser` MCP server without Chromium overhead or context bloat.
 license: MIT
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
 allowed-tools: Bash(blood-browser:*) Bash(*scripts/audit.sh*) Bash(*scripts/diff.sh*) Bash(*scripts/doctor.sh*) Bash(*scripts/audit.ps1*) Bash(*scripts/diff.ps1*) Bash(*scripts/doctor.ps1*) Read
 ---
 
@@ -75,7 +75,8 @@ Never dump raw `html` into context unless explicitly requested. Prefer
   response, anti-bot interstitials, and deduplicated `notes` / HTTP errors):
   - Windows: `& "<skill-dir>\scripts\audit.ps1" -Url "https://example.com" -OutDir ".\bh-audit" [-NoScreenshots] [-FailOnWarnings] [-Sarif]`
   - Unix/WSL: `"<skill-dir>/scripts/audit.sh" [--no-screenshots] [--fail-on-warnings] [--sarif] "https://example.com" "./bh-audit"`
-  - Exit codes: `0` clean/pass, `1` warnings with `--fail-on-warnings`, `2` invalid args, `4`/`5`/`6` load/timeout/render error (still writes `report.json` + fatal `BH000` `report.sarif` when `--sarif` is set).
+  - Exit codes: `0` completed (check findings), `1` any finding with `--fail-on-warnings`, `2` invalid args, `4`/`5`/`6` load/timeout/render or report error (writes `report.json` + fatal `BH000` `report.sarif` when `--sarif` is set).
+  - In `report.json`, check `ok` before reading `findings`. Quote each issue once with its `ruleId`, `kind`, `passes` and a relevant evidence sample. State uncertainty for heuristic checks. Use `coverage.passes` for all three HTTP statuses and contrast counters. The legacy `a11y.contrast.totalFailCount` includes desktop light and dark only.
 - **Visual Regression Diff** (uses Blood Browser's built-in 2D Canvas
   to compare 2 URLs or 2 PNGs, outputting `% diff`, changed bounding box,
   repeatable `--ignore x,y,w,h` cyan hatched mask regions, and magenta `diff.png`
