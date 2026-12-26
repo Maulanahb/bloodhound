@@ -1,0 +1,19 @@
+{
+  "name": "bloodhound",
+  "description": "Bloodhound: zero-Chromium web QA, pixel visual diffing, and token-smart scraping toolkit powered by Blood Browser.",
+  "owner": {
+    "name": "Maulanahb",
+    "url": "https://github.com/Maulanahb"
+  },
+  "plugins": [
+    {
+      "name": "bloodhound",
+      "source": "./",
+      "description": "Ultra-light Agent Skill & zero-dependency web QA + visual diff toolkit powered by Blood Browser.",
+      "version": "0.2.0",
+      "skills": [
+        "./skills/bloodhound"
+      ]
+    }
+  ]
+}

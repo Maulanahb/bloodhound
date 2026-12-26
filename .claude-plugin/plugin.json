@@ -1,0 +1,22 @@
+{
+  "name": "bloodhound",
+  "version": "0.2.0",
+  "description": "Zero-Chromium web QA, visual regression diffing, and token-smart scraping toolkit powered by Blood Browser.",
+  "author": {
+    "name": "Maulanahb",
+    "url": "https://github.com/Maulanahb"
+  },
+  "homepage": "https://github.com/Maulanahb/bloodhound",
+  "repository": "https://github.com/Maulanahb/bloodhound",
+  "license": "MIT",
+  "keywords": [
+    "bloodhound",
+    "blood-browser",
+    "web-audit",
+    "visual-diff",
+    "scraping",
+    "browser-automation",
+    "mcp",
+    "agent-skill"
+  ]
+}

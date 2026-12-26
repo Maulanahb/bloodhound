@@ -1,0 +1,11 @@
+# Generated audit / diff outputs
+bh-audit/
+bh-diff/
+bb-audit/
+bb-diff/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.tmp
+*.log

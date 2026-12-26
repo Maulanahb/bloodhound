@@ -1,0 +1,17 @@
+{
+  "name": "bloodhound",
+  "displayName": "Bloodhound",
+  "version": "0.2.0",
+  "description": "Zero-Chromium web QA, visual regression diffing, and token-smart scraping toolkit powered by Blood Browser (~26 MB binary, ~10 MB RAM, zero external dependencies).",
+  "author": {
+    "name": "Maulanahb",
+    "url": "https://github.com/Maulanahb"
+  },
+  "homepage": "https://github.com/Maulanahb/bloodhound",
+  "repository": "https://github.com/Maulanahb/bloodhound",
+  "suggestedPrompts": [
+    "Use bloodhound to audit https://example.com for mobile overflow, dark mode, SEO, and accessibility",
+    "Use bloodhound to run a visual regression diff between production and http://localhost:3000",
+    "Use bloodhound to extract clean structured JSON or CSV tables from a web page without burning tokens"
+  ]
+}
