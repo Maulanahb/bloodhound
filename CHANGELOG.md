@@ -2,6 +2,20 @@
 
 All notable changes to **Bloodhound** are documented in this file.
 
+## [0.4.0] - 2026-12-26
+
+### Added
+- **WCAG 2.1/2.2 color contrast checker (`audit-checks.js`, `audit.sh`, `audit.ps1`)**: evaluates up to 150 visible text elements across both light and dark passes with Porter-Duff alpha compositing, UA canvas base resolution, `rgb`/`rgba` fast path + memoized 1×1 `<canvas>` CSS Color 4 (`oklch`, `oklab`, `color(srgb ...)`) conversion, large-text threshold detection (3.0:1 vs 4.5:1), and false-positive exclusions (`disabled`, `sr-only`/clipped, `background-image`, `mix-blend-mode`, translucent `backdrop-filter`, `background-clip: text`, and failing text with `text-shadow`). Reports `a11y.contrast.{light,dark,totalFailCount}` plus top-5 lowest-contrast failures per mode.
+- **CI gating & SARIF 2.1.0 reporting (`--fail-on-warnings` / `-FailOnWarnings`, `--sarif` / `-Sarif`)**: exits `1` when warnings exist under `--fail-on-warnings` (still writing `report.json` and `report.sarif`), and emits GitHub Code Scanning–compliant SARIF 2.1.0 (`BH000`–`BH017`, `version: "0.4.0"`, relative `report.json` location), including fatal `BH000` SARIF on load/timeout/render failures.
+- **Visual diff ignore masks (`--ignore x,y,w,h` / `-Ignore`)**: repeatable up to 64 regions with overlap-safe `Uint8Array` masking, cyan border + diagonal hatched overlay on `diff.png`, and `ignoredRegions` / `ignoredPixels` / `comparedPixels` reporting.
+- **3-OS GitHub Actions CI & Windows test suite**: expands `tests/run-tests.sh` to 17 offline scenarios (`S14` contrast, `S15` `--fail-on-warnings`, `S16` `--sarif`, `S17` `--ignore`), adds self-contained mock-based `tests/run-tests.ps1` tested on Windows PowerShell 5.1 & `pwsh` 7, and runs Unix tests on `ubuntu-latest` + `macos-15`.
+- **Dogfooded visual assets (`bench/gen-assets.sh`, `assets/`)**: zero-dependency generator rendering `demo-light.png`, `demo-dark.png`, `demo-diff.png` (showing magenta regression pixels + cyan hatched `--ignore` mask), and `social-preview.png` directly with Blood Browser.
+
+### Fixed
+- **BSD macOS portability**: normalizes trailing slashes on `$TMPDIR` before `mktemp -d`, replaces regex `sed` base64 extraction/stripping on multi-MB JSON lines with zero-regex `LC_ALL=C awk` `index()`/`substr()` helpers, uses `CDPATH=''` on all `cd` invocations, and makes `doctor.sh`'s 0-font warning platform-neutral.
+- **Input PNG safety in `diff.sh` / `diff.ps1`**: avoids deleting user-supplied local input PNGs if the opposite URL capture fails.
+- **Binary PNG tracking**: added `*.png binary` to `.gitattributes`.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

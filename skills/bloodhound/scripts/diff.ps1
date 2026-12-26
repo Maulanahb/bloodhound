@@ -4,7 +4,7 @@
   Compares two URLs, two PNGs, or a baseline PNG against a live URL.
 .EXAMPLE
   .\diff.ps1 -Left "https://example.com" -Right "http://localhost:3000" -OutDir ".\bh-diff"
-  .\diff.ps1 -Left ".\before.png" -Right ".\after.png" -OutDir ".\bh-diff" -Threshold 12
+  .\diff.ps1 -Left ".\before.png" -Right ".\after.png" -Ignore "0,0,200,60","400,300,120,40" -Threshold 12
 #>
 [CmdletBinding()]
 param(
@@ -21,6 +21,7 @@ param(
   [switch]$Dark,
   [switch]$FullPage,
   [string]$Threshold = "10",
+  [string[]]$Ignore = @(),
   [string]$SettleMs = "1500",
   [string]$TimeoutMs = "30000",
   [string]$FailOverPercent
@@ -50,6 +51,31 @@ function Test-ViewportValue {
     [Console]::Error.WriteLine("Error: invalid -Viewport '$Value' (width and height must be 1..16384).")
     exit 2
   }
+}
+
+function Parse-IgnoreRegions {
+  param([string[]]$RawRegions)
+  $list = [System.Collections.Generic.List[object]]::new()
+  foreach ($r in $RawRegions) {
+    if ($r -notmatch '^([0-9]+),([0-9]+),([1-9][0-9]*),([1-9][0-9]*)$') {
+      [Console]::Error.WriteLine("Error: invalid -Ignore '$r' (expected x,y,w,h with x,y in 0..16384 and w,h in 1..16384).")
+      exit 2
+    }
+    $x = 0; $y = 0; $w = 0; $h = 0
+    if (-not [int]::TryParse($Matches[1], [ref]$x) -or -not [int]::TryParse($Matches[2], [ref]$y) -or
+        -not [int]::TryParse($Matches[3], [ref]$w) -or -not [int]::TryParse($Matches[4], [ref]$h) -or
+        $x -lt 0 -or $x -gt 16384 -or $y -lt 0 -or $y -gt 16384 -or
+        $w -lt 1 -or $w -gt 16384 -or $h -lt 1 -or $h -gt 16384) {
+      [Console]::Error.WriteLine("Error: invalid -Ignore '$r' (expected x,y,w,h with x,y in 0..16384 and w,h in 1..16384).")
+      exit 2
+    }
+    $list.Add([ordered]@{ x = $x; y = $y; width = $w; height = $h })
+    if ($list.Count -gt 64) {
+      [Console]::Error.WriteLine("Error: too many -Ignore regions (maximum 64).")
+      exit 2
+    }
+  }
+  return @($list)
 }
 
 function Test-PngArtifact {
@@ -105,9 +131,10 @@ if ([string]::IsNullOrWhiteSpace($Left) -or [string]::IsNullOrWhiteSpace($Right)
   exit 2
 }
 Test-ViewportValue $Viewport
-$thresholdVal = Test-IntRange "-Threshold" $Threshold 0 255
-$settleVal    = Test-IntRange "-SettleMs" $SettleMs 1 3600000
-$timeoutVal   = Test-IntRange "-TimeoutMs" $TimeoutMs 1 600000
+$thresholdVal  = Test-IntRange "-Threshold" $Threshold 0 255
+$ignoreRegions = @(Parse-IgnoreRegions -RawRegions $Ignore)
+$settleVal     = Test-IntRange "-SettleMs" $SettleMs 1 3600000
+$timeoutVal    = Test-IntRange "-TimeoutMs" $TimeoutMs 1 600000
 
 $hasFailOver = $PSBoundParameters.ContainsKey("FailOverPercent")
 $failOverVal = 0.0
@@ -203,15 +230,11 @@ function Build-ShotArgs {
 
 $hLeft = $null
 $hRight = $null
-$sameLeft = $false
-$sameRight = $false
 
 if (Test-Path -LiteralPath $Left -PathType Leaf) {
   $srcLeft = (Resolve-Path -LiteralPath $Left).Path
   if ($srcLeft -ne $leftPng) {
     Copy-Item -LiteralPath $srcLeft -Destination $leftPng -Force
-  } else {
-    $sameLeft = $true
   }
 } else {
   $hLeft = Start-BBAsync -BBArgs (Build-ShotArgs $Left "left.png") -WorkDir $resolvedOut
@@ -221,8 +244,6 @@ if (Test-Path -LiteralPath $Right -PathType Leaf) {
   $srcRight = (Resolve-Path -LiteralPath $Right).Path
   if ($srcRight -ne $rightPng) {
     Copy-Item -LiteralPath $srcRight -Destination $rightPng -Force
-  } else {
-    $sameRight = $true
   }
 } else {
   $hRight = Start-BBAsync -BBArgs (Build-ShotArgs $Right "right.png") -WorkDir $resolvedOut
@@ -242,8 +263,8 @@ foreach ($item in @(@($hLeft, "left"), @($hRight, "right"))) {
   }
 }
 if ($maxRc -ne 0) {
-  if (-not $sameLeft)  { Remove-Item -LiteralPath $leftPng -Force -ErrorAction SilentlyContinue }
-  if (-not $sameRight) { Remove-Item -LiteralPath $rightPng -Force -ErrorAction SilentlyContinue }
+  if (-not (Test-Path -LiteralPath $Left -PathType Leaf)) { Remove-Item -LiteralPath $leftPng -Force -ErrorAction SilentlyContinue }
+  if (-not (Test-Path -LiteralPath $Right -PathType Leaf)) { Remove-Item -LiteralPath $rightPng -Force -ErrorAction SilentlyContinue }
   [Console]::Error.WriteLine("Error: blood-browser capture failed (exit $maxRc): $capErr")
   exit $maxRc
 }
@@ -255,12 +276,20 @@ if (-not $inOk) { exit 6 }
 
 $b64Left  = [Convert]::ToBase64String([IO.File]::ReadAllBytes($leftPng))
 $b64Right = [Convert]::ToBase64String([IO.File]::ReadAllBytes($rightPng))
+$ignoreJson = if ($ignoreRegions.Count -eq 0) {
+  "[]"
+} elseif ($ignoreRegions.Count -eq 1) {
+  "[" + ($ignoreRegions[0] | ConvertTo-Json -Compress) + "]"
+} else {
+  $ignoreRegions | ConvertTo-Json -Compress
+}
 
 $diffHtmlPath = Join-Path $resolvedOut ".diff-harness.html"
 $diffHtml = @"
 <!doctype html><meta charset="utf-8">
 <img id="a" src="data:image/png;base64,$b64Left">
 <img id="b" src="data:image/png;base64,$b64Right">
+<script id="ignore-cfg" type="application/json">$ignoreJson</script>
 <script>
 window.__DIFF_READY = false;
 window.__DIFF = null;
@@ -279,11 +308,53 @@ function runDiff() {
   const db = xb.getImageData(0, 0, w, h).data;
   const out = xd.createImageData(w, h);
   const dd = out.data;
+
+  // Overlap-safe mask: 0 = compare, 1 = ignored interior, 2 = 1px ignored border
+  const total = w * h;
+  const mask = new Uint8Array(total);
+  const rawRegions = JSON.parse(document.getElementById("ignore-cfg").textContent);
+  const appliedRegions = [];
+  for (const r of (Array.isArray(rawRegions) ? rawRegions : [])) {
+    const x0 = Math.max(0, Math.min(w, r.x | 0));
+    const y0 = Math.max(0, Math.min(h, r.y | 0));
+    const x1 = Math.max(0, Math.min(w, (r.x | 0) + (r.width | 0)));
+    const y1 = Math.max(0, Math.min(h, (r.y | 0) + (r.height | 0)));
+    if (x1 <= x0 || y1 <= y0) continue;
+    appliedRegions.push({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+    for (let y = y0; y < y1; y++) {
+      const isEdgeY = (y === y0 || y === y1 - 1);
+      const rowOff = y * w;
+      for (let x = x0; x < x1; x++) {
+        const idx = rowOff + x;
+        const isEdge = isEdgeY || x === x0 || x === x1 - 1;
+        if (isEdge) mask[idx] = 2;
+        else if (mask[idx] === 0) mask[idx] = 1;
+      }
+    }
+  }
+
   const thr = $thresholdVal;
-  let changed = 0, minX = w, minY = h, maxX = -1, maxY = -1;
+  let ignored = 0, changed = 0, minX = w, minY = h, maxX = -1, maxY = -1;
   for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
     for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
+      const idx = rowOff + x;
+      const i = idx * 4;
+      const m = mask[idx];
+      if (m > 0) {
+        ignored++;
+        if (m === 2) {
+          dd[i] = 0; dd[i+1] = 210; dd[i+2] = 255; dd[i+3] = 255;
+        } else if ((x + y) % 8 === 0) {
+          dd[i] = 0; dd[i+1] = 150; dd[i+2] = 190; dd[i+3] = 255;
+        } else {
+          dd[i] = Math.round(da[i] * 0.25);
+          dd[i+1] = Math.min(255, Math.round(da[i+1] * 0.25) + 35);
+          dd[i+2] = Math.min(255, Math.round(da[i+2] * 0.25) + 55);
+          dd[i+3] = 255;
+        }
+        continue;
+      }
       const diff = Math.max(
         Math.abs(da[i] - db[i]),
         Math.abs(da[i+1] - db[i+1]),
@@ -306,8 +377,8 @@ function runDiff() {
     }
   }
   xd.putImageData(out, 0, 0);
-  const total = w * h;
-  const pct = total > 0 ? Math.round((changed / total) * 10000) / 100 : 0;
+  const compared = total - ignored;
+  const pct = compared > 0 ? Math.round((changed / compared) * 10000) / 100 : 0;
   window.__DIFF = {
     width: w,
     height: h,
@@ -316,6 +387,9 @@ function runDiff() {
     sizeMismatch: (a.naturalWidth !== b.naturalWidth || a.naturalHeight !== b.naturalHeight),
     threshold: thr,
     totalPixels: total,
+    ignoredRegions: appliedRegions,
+    ignoredPixels: ignored,
+    comparedPixels: compared,
     changedPixels: changed,
     diffPercent: pct,
     changedBox: changed > 0 ? { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 } : null,
@@ -364,22 +438,25 @@ if (-not ($res.diffPngDataUrl -match '^data:image/png;base64,(.+)$')) {
 $exceeded = $hasFailOver -and ([double]$res.diffPercent -gt $failOverVal)
 
 $report = [ordered]@{
-  left          = $Left
-  right         = $Right
-  viewport      = $Viewport
-  dark          = [bool]$Dark
-  width         = $res.width
-  height        = $res.height
-  leftSize      = $res.leftSize
-  rightSize     = $res.rightSize
-  sizeMismatch  = $res.sizeMismatch
-  threshold     = $res.threshold
-  totalPixels   = $res.totalPixels
-  changedPixels = $res.changedPixels
-  diffPercent   = $res.diffPercent
-  changedBox    = $res.changedBox
-  exceeded      = $exceeded
-  files         = [ordered]@{ left = $leftPng; right = $rightPng; diff = $diffPng }
+  left           = $Left
+  right          = $Right
+  viewport       = $Viewport
+  dark           = [bool]$Dark
+  width          = $res.width
+  height         = $res.height
+  leftSize       = $res.leftSize
+  rightSize      = $res.rightSize
+  sizeMismatch   = $res.sizeMismatch
+  threshold      = $res.threshold
+  totalPixels    = $res.totalPixels
+  ignoredRegions = @($res.ignoredRegions)
+  ignoredPixels  = $res.ignoredPixels
+  comparedPixels = $res.comparedPixels
+  changedPixels  = $res.changedPixels
+  diffPercent    = $res.diffPercent
+  changedBox     = $res.changedBox
+  exceeded       = $exceeded
+  files          = [ordered]@{ left = $leftPng; right = $rightPng; diff = $diffPng }
 }
 
 $reportPath = Join-Path $resolvedOut "diff-report.json"
@@ -393,7 +470,10 @@ if (-not $postOk) { exit 6 }
 Write-Host "=== Bloodhound Visual Diff ==="
 Write-Host "Left     : $Left ($($res.leftSize))"
 Write-Host "Right    : $Right ($($res.rightSize))"
-Write-Host "Changed  : $($res.changedPixels) / $($res.totalPixels) px ($($res.diffPercent)%, threshold=$thresholdVal)"
+Write-Host "Changed  : $($res.changedPixels) / $($res.comparedPixels) px ($($res.diffPercent)%, threshold=$thresholdVal)"
+if ($res.ignoredPixels -gt 0) {
+  Write-Host "Ignored  : $($res.ignoredPixels) px across $(@($res.ignoredRegions).Count) region(s) (compared=$($res.comparedPixels) px)"
+}
 if ($res.changedBox) {
   Write-Host "Region   : x=$($res.changedBox.x) y=$($res.changedBox.y) $($res.changedBox.width)x$($res.changedBox.height)"
 }

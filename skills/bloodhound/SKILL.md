@@ -18,7 +18,7 @@ compatibility: >-
   unwrap automatically. Zero external runtime dependencies (pure POSIX sh /
   PowerShell / in-browser JS).
 metadata:
-  version: "0.3.0"
+  version: "0.4.0"
 allowed-tools: Bash(blood-browser:*) Bash(*scripts/audit.sh*) Bash(*scripts/diff.sh*) Bash(*scripts/doctor.sh*) Bash(*scripts/audit.ps1*) Bash(*scripts/diff.ps1*) Bash(*scripts/doctor.ps1*) Read
 ---
 
@@ -75,15 +75,18 @@ Never dump raw `html` into context unless explicitly requested. Prefer
 - **Parallel Single-Pass Page Audit** (3 concurrent `render --outputs screenshot,data`
   loads: Desktop Light 1280×720, Desktop Dark 1280×720, Mobile 390×844; checks
   SEO, `noindex`, headings, broken images, missing `alt`, unlabeled controls,
-  mobile tap targets `<24px`, horizontal overflow offenders, dark-mode style
-  response, anti-bot interstitials, and `notes` / HTTP errors):
-  - Windows: `& "<skill-dir>\scripts\audit.ps1" -Url "https://example.com" -OutDir ".\bh-audit"` (`-NoScreenshots` for text/JSON only)
-  - Unix/WSL: `"<skill-dir>/scripts/audit.sh" "https://example.com" "./bh-audit"` (`--no-screenshots` for text/JSON only)
+  WCAG 2.1 AA color contrast in light & dark including `oklch()` / CSS Color 4,
+  mobile tap targets `<24px`, horizontal overflow offenders, dark-mode surface
+  response, anti-bot interstitials, and deduplicated `notes` / HTTP errors):
+  - Windows: `& "<skill-dir>\scripts\audit.ps1" -Url "https://example.com" -OutDir ".\bh-audit" [-NoScreenshots] [-FailOnWarnings] [-Sarif]`
+  - Unix/WSL: `"<skill-dir>/scripts/audit.sh" [--no-screenshots] [--fail-on-warnings] [--sarif] "https://example.com" "./bh-audit"`
+  - Exit codes: `0` clean/pass, `1` warnings with `--fail-on-warnings`, `2` invalid args, `4`/`5`/`6` load/timeout/render error (still writes `report.json` + fatal `BH000` `report.sarif` when `--sarif` is set).
 - **Zero-Dep Visual Regression Diff** (uses Blood Browser's built-in 2D Canvas
-  to compare 2 URLs or 2 PNGs, outputting `% diff`, changed bounding box, and
-  magenta `diff.png` — zero Node/Python/ImageMagick):
-  - Windows: `& "<skill-dir>\scripts\diff.ps1" -Left "https://prod.example" -Right "http://localhost:3000" -OutDir ".\bh-diff"`
-  - Unix/WSL: `"<skill-dir>/scripts/diff.sh" "https://prod.example" "http://localhost:3000" "./bh-diff"`
+  to compare 2 URLs or 2 PNGs, outputting `% diff`, changed bounding box,
+  repeatable `--ignore x,y,w,h` cyan hatched mask regions, and magenta `diff.png`
+  — zero Node/Python/ImageMagick):
+  - Windows: `& "<skill-dir>\scripts\diff.ps1" -Left "https://prod.example" -Right "http://localhost:3000" [-Ignore "x,y,w,h"] [-FailOverPercent 1.0] -OutDir ".\bh-diff"`
+  - Unix/WSL: `"<skill-dir>/scripts/diff.sh" [--ignore x,y,w,h]... [--fail-over 1.0] "https://prod.example" "http://localhost:3000" "./bh-diff"`
 - **Host & MCP Diagnostics**: [scripts/doctor.ps1](./scripts/doctor.ps1) / [scripts/doctor.sh](./scripts/doctor.sh).
 
 ## 5. Budgeted MCP & Security Guardrails

@@ -56,11 +56,90 @@
     }
     return false;
   };
-  const isTransparent = (c) => {
-    if (!c) return true;
-    const s = String(c).trim().toLowerCase();
-    return !s || s === "transparent" || /^rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0(?:\.0+)?\s*\)$/.test(s) || /^rgba?\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?\s*\)$/.test(s);
+
+  /* Color parsing: fast rgb/rgba regex + memoized 1x1 canvas fallback for CSS Color 4 */
+  const colorCache = new Map();
+  let colorCtx = null;
+  let colorCtxTried = false;
+  const getColorCtx = () => {
+    if (colorCtxTried) return colorCtx;
+    colorCtxTried = true;
+    try {
+      const cv = document.createElement("canvas");
+      cv.width = 1;
+      cv.height = 1;
+      colorCtx = cv.getContext("2d", { willReadFrequently: true }) || cv.getContext("2d");
+    } catch (_e) {
+      colorCtx = null;
+    }
+    return colorCtx;
   };
+  const parseColor = (str) => {
+    if (!str) return null;
+    const raw = String(str).trim();
+    if (!raw) return null;
+    const low = raw.toLowerCase();
+    if (colorCache.has(low)) return colorCache.get(low);
+    let result = null;
+    if (low === "transparent") {
+      result = { r: 0, g: 0, b: 0, a: 0 };
+    } else {
+      const m = /^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+))?\s*\)$/.exec(low);
+      if (m) {
+        result = {
+          r: Math.max(0, Math.min(255, parseFloat(m[1]))),
+          g: Math.max(0, Math.min(255, parseFloat(m[2]))),
+          b: Math.max(0, Math.min(255, parseFloat(m[3]))),
+          a: m[4] === undefined ? 1 : Math.max(0, Math.min(1, parseFloat(m[4])))
+        };
+      } else {
+        const ctx = getColorCtx();
+        if (ctx) {
+          try {
+            ctx.clearRect(0, 0, 1, 1);
+            ctx.fillStyle = "rgba(0, 0, 0, 0)";
+            ctx.fillStyle = raw;
+            ctx.fillRect(0, 0, 1, 1);
+            const px = ctx.getImageData(0, 0, 1, 1).data;
+            result = { r: px[0], g: px[1], b: px[2], a: Math.round((px[3] / 255) * 1000) / 1000 };
+          } catch (_e) {
+            result = null;
+          }
+        }
+      }
+    }
+    colorCache.set(low, result);
+    return result;
+  };
+  const isTransparent = (c) => {
+    const p = parseColor(c);
+    return !p || p.a <= 0.001;
+  };
+  const compositeOver = (src, dst) => {
+    const sa = Math.max(0, Math.min(1, src.a));
+    const da = Math.max(0, Math.min(1, dst.a));
+    const outA = sa + da * (1 - sa);
+    if (outA <= 0.0001) return { r: 0, g: 0, b: 0, a: 0 };
+    return {
+      r: (src.r * sa + dst.r * da * (1 - sa)) / outA,
+      g: (src.g * sa + dst.g * da * (1 - sa)) / outA,
+      b: (src.b * sa + dst.b * da * (1 - sa)) / outA,
+      a: outA
+    };
+  };
+  const relLuminance = (c) => {
+    const chan = (v) => {
+      const s = Math.max(0, Math.min(1, v / 255));
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * chan(c.r) + 0.7152 * chan(c.g) + 0.0722 * chan(c.b);
+  };
+  const contrastRatio = (c1, c2) => {
+    const l1 = relLuminance(c1);
+    const l2 = relLuminance(c2);
+    return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+  };
+  const formatRgb = (c) => "rgb(" + Math.round(c.r) + ", " + Math.round(c.g) + ", " + Math.round(c.b) + ")";
 
   const title = (document.title || "").trim();
   const description = meta('meta[name="description"]');
@@ -164,6 +243,7 @@
     }
   }
 
+  const prefersDark = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
   const rootStyle = document.documentElement ? getComputedStyle(document.documentElement) : null;
   const bodyStyle = document.body ? getComputedStyle(document.body) : null;
   const wrapperEl = q("main, #__next, #root, #app, body > div:first-child");
@@ -187,7 +267,7 @@
   const effectiveFg = bodyColor || (rootStyle ? rootStyle.color : "");
   const colorScheme = rootStyle ? (rootStyle.colorScheme || "") : "";
   const theme = {
-    prefersDark: !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches),
+    prefersDark,
     rootBg,
     bodyBg,
     bodyColor,
@@ -196,6 +276,164 @@
     bgSource,
     colorScheme
   };
+
+  /* WCAG 2.1/2.2 Color Contrast Checker */
+  const uaBase = (prefersDark && /\bdark\b/i.test(colorScheme))
+    ? { r: 18, g: 18, b: 18, a: 1 }
+    : { r: 255, g: 255, b: 255, a: 1 };
+  let pageRatio = null;
+  const pageFgParsed = parseColor(effectiveFg);
+  if (pageFgParsed) {
+    let pageBgResolved = uaBase;
+    if (bgSource !== "ua-default") {
+      const pbg = parseColor(effectiveBg);
+      if (pbg) pageBgResolved = compositeOver(pbg, uaBase);
+    }
+    const pageFgResolved = compositeOver(pageFgParsed, pageBgResolved);
+    pageRatio = contrastRatio(pageFgResolved, pageBgResolved);
+  }
+
+  const skipTags = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "TITLE"]);
+  const hasDirectText = (el) => {
+    const nodes = el.childNodes;
+    if (!nodes) return false;
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i].nodeType === 3 && /\S/.test(nodes[i].nodeValue || "")) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const isDisabledControl = (el) => {
+    if (el.disabled === true) return true;
+    if (el.closest && el.closest(":disabled, [aria-disabled='true']")) return true;
+    return false;
+  };
+  const isHiddenOrSrOnly = (el, st, rect) => {
+    if (!st || !rect) return true;
+    if (st.display === "none" || st.visibility !== "visible") return true;
+    if (el.hasAttribute("hidden") || (el.closest && el.closest("[hidden], [aria-hidden='true']"))) return true;
+    if (rect.width <= 2 || rect.height <= 2) return true;
+    if (rect.right <= 0 || rect.bottom <= 0) return true;
+    const clip = (st.clip || "").replace(/\s+/g, "").toLowerCase();
+    if (clip === "rect(0px,0px,0px,0px)" || clip === "rect(0,0,0,0)") return true;
+    const clipPath = (st.clipPath || "").replace(/\s+/g, "").toLowerCase();
+    if (clipPath === "inset(50%)") return true;
+    return false;
+  };
+  const isBoldWeight = (fw) => {
+    const s = String(fw || "").trim().toLowerCase();
+    if (s === "bold" || s === "bolder") return true;
+    const n = parseFloat(s);
+    return !isNaN(n) && n >= 700;
+  };
+
+  let checkedCount = 0;
+  let skippedCount = 0;
+  let lowestRatio = null;
+  const allFailures = [];
+  const docEl = document.documentElement;
+  const candidates = qa("body *");
+  for (let idx = 0; idx < candidates.length && checkedCount < 150; idx++) {
+    const el = candidates[idx];
+    const tag = el.tagName ? el.tagName.toUpperCase() : "";
+    if (!tag || skipTags.has(tag)) continue;
+    if (!hasDirectText(el)) continue;
+    if (isDisabledControl(el)) continue;
+    const elStyle = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    if (isHiddenOrSrOnly(el, elStyle, rect)) continue;
+    const bgClip = (elStyle.backgroundClip || elStyle.webkitBackgroundClip || "").toLowerCase();
+    if (bgClip.includes("text")) {
+      skippedCount++;
+      continue;
+    }
+
+    /* Walk up ancestor chain for opacity & background layers + indeterminate bailout */
+    const chain = [];
+    let cur = el;
+    let indeterminate = false;
+    let effectiveOpacity = 1;
+    while (cur && cur.nodeType === 1) {
+      const cs = cur === el ? elStyle : getComputedStyle(cur);
+      const op = parseFloat(cs.opacity);
+      if (!isNaN(op)) effectiveOpacity *= Math.max(0, Math.min(1, op));
+      if (effectiveOpacity <= 0.001) {
+        indeterminate = true;
+        break;
+      }
+      const bgImg = (cs.backgroundImage || "none").trim().toLowerCase();
+      const mixBlend = (cs.mixBlendMode || "normal").trim().toLowerCase();
+      const backdrop = (cs.backdropFilter || cs.webkitBackdropFilter || "none").trim().toLowerCase();
+      const curBg = parseColor(cs.backgroundColor);
+      if (bgImg !== "none" || (mixBlend && mixBlend !== "normal")) {
+        indeterminate = true;
+        break;
+      }
+      if (backdrop && backdrop !== "none" && (!curBg || curBg.a < 0.99)) {
+        indeterminate = true;
+        break;
+      }
+      chain.push(curBg);
+      if (cur === docEl) break;
+      cur = cur.parentElement;
+    }
+    if (indeterminate) {
+      skippedCount++;
+      continue;
+    }
+    if (effectiveOpacity <= 0.001) continue;
+
+    const fgParsed = parseColor(elStyle.color);
+    if (!fgParsed) {
+      skippedCount++;
+      continue;
+    }
+    let resolvedBg = uaBase;
+    for (let j = chain.length - 1; j >= 0; j--) {
+      const layer = chain[j];
+      if (layer && layer.a > 0.001) {
+        resolvedBg = compositeOver(layer, resolvedBg);
+      }
+    }
+    const fgEffective = { r: fgParsed.r, g: fgParsed.g, b: fgParsed.b, a: fgParsed.a * effectiveOpacity };
+    const resolvedFg = compositeOver(fgEffective, resolvedBg);
+    const ratio = contrastRatio(resolvedFg, resolvedBg);
+
+    const fontSizePx = parseFloat(elStyle.fontSize) || 16;
+    const isLarge = fontSizePx >= 24 || (isBoldWeight(elStyle.fontWeight) && fontSizePx >= 18.66);
+    const required = isLarge ? 3.0 : 4.5;
+
+    const textShadow = (elStyle.textShadow || "none").trim().toLowerCase();
+    if (ratio < required && textShadow && textShadow !== "none") {
+      skippedCount++;
+      continue;
+    }
+
+    checkedCount++;
+    if (lowestRatio === null || ratio < lowestRatio) lowestRatio = ratio;
+    if (ratio < required) {
+      allFailures.push({
+        selector: labelFor(el),
+        text: (el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40),
+        ratio,
+        required,
+        isLarge,
+        fg: formatRgb(resolvedFg),
+        bg: formatRgb(resolvedBg)
+      });
+    }
+  }
+  allFailures.sort((a, b) => a.ratio - b.ratio);
+  const contrast = {
+    pageRatio,
+    checkedCount,
+    skippedCount,
+    failCount: allFailures.length,
+    lowestRatio,
+    failures: allFailures.slice(0, 5)
+  };
+  const contrastMode = prefersDark ? "dark" : "light";
 
   const warnings = [];
   if (botSignals.length > 0) warnings.push("Possible anti-bot/challenge page: " + botSignals.join(", "));
@@ -215,6 +453,13 @@
   if (emptyLinks.length > 0) warnings.push(emptyLinks.length + " empty/placeholder link(s)");
   if (overflowPx > 0) warnings.push("Horizontal overflow +" + overflowPx + "px at " + innerWidth + "px viewport");
   if (smallTapTargets.length > 0) warnings.push(smallTapTargets.length + " mobile tap target(s) under 24x24px");
+  if (contrast.failCount > 0) {
+    warnings.push(
+      "Low color contrast (" + contrastMode + "): " + contrast.failCount
+      + " text element(s) below WCAG AA (lowest " + contrast.lowestRatio.toFixed(2)
+      + ":1 on " + contrast.failures[0].selector + ")"
+    );
+  }
 
   return {
     seo: {
@@ -255,7 +500,8 @@
       totalLinks: links.length,
       emptyLinksCount: emptyLinks.length,
       smallTapTargetsCount: smallTapTargets.length,
-      smallTapTargetSamples: smallTapTargets.slice(0, 5)
+      smallTapTargetSamples: smallTapTargets.slice(0, 5),
+      contrast
     },
     layout: {
       innerWidth,

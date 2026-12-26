@@ -5,8 +5,13 @@ on:
   pull_request:
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  unix:
+    name: Unix (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -16,7 +21,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.local/bin/blood-browser
-          key: blood-browser-v0.1.1-linux-x86_64
+          key: blood-browser-v0.1.1-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install blood-browser v0.1.1
         if: steps.cache-bb.outputs.cache-hit != 'true'
@@ -26,19 +31,22 @@ jobs:
       - name: Add blood-browser to PATH
         run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Ensure fonts and shellcheck are available
+      - name: Ensure fonts and shellcheck are available (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-liberation fonts-noto-color-emoji shellcheck
 
-      - name: ShellCheck POSIX sh scripts
+      - name: ShellCheck POSIX sh scripts (Linux)
+        if: runner.os == 'Linux'
         run: |
-          shellcheck -s sh install.sh skills/bloodhound/scripts/*.sh bench/bench.sh tests/run-tests.sh
+          shellcheck -s sh install.sh skills/bloodhound/scripts/*.sh bench/bench.sh bench/gen-assets.sh tests/run-tests.sh
 
-      - name: PowerShell AST syntax check
+      - name: PowerShell AST syntax check (Linux)
+        if: runner.os == 'Linux'
         shell: pwsh
         run: |
-          $files = @("install.ps1") + (Get-ChildItem -Path "skills/bloodhound/scripts/*.ps1" | ForEach-Object { $_.FullName })
+          $files = @("install.ps1", "tests/run-tests.ps1") + (Get-ChildItem -Path "skills/bloodhound/scripts/*.ps1" | ForEach-Object { $_.FullName })
           $hadErrors = $false
           foreach ($f in $files) {
             $tokens = $null
@@ -54,10 +62,11 @@ jobs:
           }
           if ($hadErrors) { exit 1 }
 
-      - name: Validate manifests, SKILL.md spec, version consistency, and relative links
+      - name: Validate manifests, SKILL.md spec, version consistency, and relative links (Linux)
+        if: runner.os == 'Linux'
         run: |
           python3 - <<'PY'
-          import json, os, re, pathlib
+          import json, re, pathlib
 
           root = pathlib.Path(".")
           p1 = json.loads((root / "plugin.json").read_text(encoding="utf-8"))
@@ -80,6 +89,10 @@ jobs:
               "skills/bloodhound/SKILL.md": skill_ver,
           }
           assert len(set(versions.values())) == 1, f"Version mismatch: {versions}"
+          ver = skill_ver
+          # Confirm SARIF driver version matches manifest version in audit.sh and audit.ps1
+          assert f'"version": "{ver}"' in (root / "skills/bloodhound/scripts/audit.sh").read_text(encoding="utf-8")
+          assert f'version        = "{ver}"' in (root / "skills/bloodhound/scripts/audit.ps1").read_text(encoding="utf-8")
           print("Versions OK:", versions)
 
           # agentskills.io allowed-tools must be a space-separated string, not a YAML list
@@ -91,9 +104,10 @@ jobs:
           assert "Bash(blood-browser:*)" in tokens and "Read" in tokens, tokens
           print("allowed-tools OK:", len(tokens), "entries")
 
-          # Check relative markdown links across README.md, SKILL.md, and references/*.md
+          # Check relative markdown links across README.md, CHANGELOG.md, SKILL.md, and references/*.md
           md_files = [
               root / "README.md",
+              root / "CHANGELOG.md",
               root / "skills/bloodhound/SKILL.md",
               *(root / "skills/bloodhound/references").glob("*.md"),
           ]
@@ -111,5 +125,20 @@ jobs:
           print("Relative markdown links OK:", len(md_files), "files checked")
           PY
 
-      - name: Run 13-scenario offline regression suite
+      - name: Run 17-scenario offline regression suite
         run: sh tests/run-tests.sh
+
+  windows:
+    name: Windows (PS 5.1 & pwsh 7)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run PowerShell test suite (Windows PowerShell 5.1)
+        shell: powershell
+        run: .\tests\run-tests.ps1
+
+      - name: Run PowerShell test suite (PowerShell 7+)
+        shell: pwsh
+        run: .\tests\run-tests.ps1

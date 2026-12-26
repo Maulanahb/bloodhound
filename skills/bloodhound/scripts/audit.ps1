@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-  Zero-dependency parallel single-pass visual, SEO, accessibility, dark-mode,
-  and responsive overflow audit powered by Blood Browser.
+  Zero-dependency parallel single-pass visual, SEO, accessibility, WCAG contrast,
+  dark-mode, and responsive overflow audit powered by Blood Browser.
 .EXAMPLE
   .\audit.ps1 -Url "https://example.com" -OutDir ".\bh-audit"
-  .\audit.ps1 -Url "http://localhost:3000" -NoScreenshots
+  .\audit.ps1 -Url "http://localhost:3000" -NoScreenshots -FailOnWarnings -Sarif
 #>
 [CmdletBinding()]
 param(
@@ -15,6 +15,8 @@ param(
   [string]$OutDir = ".\bh-audit",
 
   [switch]$NoScreenshots,
+  [switch]$FailOnWarnings,
+  [switch]$Sarif,
   [string]$TimeoutMs = "30000",
   [string]$SettleMs = "1500"
 )
@@ -79,6 +81,103 @@ function Test-JsonArtifact {
   return $true
 }
 
+$ruleDefs = [ordered]@{
+  BH000 = @{ name = "AuditFatalError";        text = "Fatal audit execution or network failure";        level = "error" }
+  BH001 = @{ name = "HttpErrorStatus";        text = "HTTP error response status (>= 400)";             level = "error" }
+  BH002 = @{ name = "AntiBotChallenge";       text = "Possible anti-bot or challenge interstitial page"; level = "warning" }
+  BH003 = @{ name = "TitleIssue";             text = "Missing or overly long HTML title element";       level = "warning" }
+  BH004 = @{ name = "MissingMetaDescription"; text = "Missing meta description tag";                    level = "warning" }
+  BH005 = @{ name = "NoindexTrap";            text = "Meta robots contains noindex directive";          level = "warning" }
+  BH006 = @{ name = "MissingHtmlLang";        text = "Missing lang attribute on html element";          level = "warning" }
+  BH007 = @{ name = "MissingViewport";        text = "Missing meta viewport tag";                       level = "warning" }
+  BH008 = @{ name = "HeadingHierarchy";       text = "Missing/multiple h1 or skipped heading level";    level = "warning" }
+  BH009 = @{ name = "MissingImageAlt";        text = "Image element missing alt attribute";             level = "warning" }
+  BH010 = @{ name = "BrokenImage";            text = "Image failed to load (naturalWidth = 0)";         level = "warning" }
+  BH011 = @{ name = "UnlabeledButton";        text = "Button missing accessible name";                  level = "warning" }
+  BH012 = @{ name = "UnlabeledInput";         text = "Form input missing accessible label";             level = "warning" }
+  BH013 = @{ name = "EmptyLink";              text = "Link missing text/label or valid href";           level = "warning" }
+  BH014 = @{ name = "HorizontalOverflow";     text = "Horizontal overflow detected at viewport width";  level = "warning" }
+  BH015 = @{ name = "SmallTapTarget";         text = "Mobile tap target smaller than 24x24 CSS pixels"; level = "warning" }
+  BH016 = @{ name = "LowColorContrast";       text = "Text color contrast below WCAG 2.1 AA threshold"; level = "warning" }
+  BH017 = @{ name = "RenderNote";             text = "Non-fatal page rendering or settling note";       level = "note" }
+}
+
+function Get-WarningRuleId {
+  param([string]$WarningText)
+  if ($WarningText.StartsWith("HTTP error status")) { return "BH001" }
+  if ($WarningText.StartsWith("Possible anti-bot")) { return "BH002" }
+  if ($WarningText.StartsWith("Missing <title>") -or $WarningText.StartsWith("Long <title>")) { return "BH003" }
+  if ($WarningText.StartsWith("Missing meta description")) { return "BH004" }
+  if ($WarningText.StartsWith("SEO trap:") -or $WarningText.Contains("noindex")) { return "BH005" }
+  if ($WarningText.StartsWith("Missing <html lang>")) { return "BH006" }
+  if ($WarningText.StartsWith("Missing meta viewport")) { return "BH007" }
+  if ($WarningText.StartsWith("Missing <h1>") -or $WarningText.StartsWith("Multiple <h1>") -or $WarningText.StartsWith("Skipped heading levels")) { return "BH008" }
+  if ($WarningText.Contains("missing alt")) { return "BH009" }
+  if ($WarningText.Contains("broken image")) { return "BH010" }
+  if ($WarningText.Contains("unlabeled button")) { return "BH011" }
+  if ($WarningText.Contains("unlabeled form input")) { return "BH012" }
+  if ($WarningText.Contains("empty/placeholder link")) { return "BH013" }
+  if ($WarningText.StartsWith("Horizontal overflow")) { return "BH014" }
+  if ($WarningText.Contains("mobile tap target")) { return "BH015" }
+  if ($WarningText.StartsWith("Low color contrast")) { return "BH016" }
+  return "BH017"
+}
+
+function Write-SarifFile {
+  param([string]$Path, [string]$TargetUrl, [object[]]$Entries, [Text.Encoding]$Encoding)
+  $usedIds = [System.Collections.Generic.List[string]]::new()
+  $results = [System.Collections.Generic.List[object]]::new()
+  foreach ($entry in $Entries) {
+    $rid = [string]$entry.RuleId
+    if (-not $usedIds.Contains($rid)) { $usedIds.Add($rid) }
+    $def = $ruleDefs[$rid]
+    $results.Add([ordered]@{
+      ruleId    = $rid
+      level     = $def.level
+      message   = [ordered]@{ text = "[$TargetUrl] $($entry.Message)" }
+      locations = @(
+        [ordered]@{
+          physicalLocation = [ordered]@{
+            artifactLocation = [ordered]@{ uri = "report.json" }
+            region           = [ordered]@{ startLine = 1 }
+          }
+        }
+      )
+      properties = [ordered]@{ targetUrl = $TargetUrl }
+    })
+  }
+  $usedIds.Sort([System.StringComparer]::Ordinal)
+  $rules = [System.Collections.Generic.List[object]]::new()
+  foreach ($id in $usedIds) {
+    $def = $ruleDefs[$id]
+    $rules.Add([ordered]@{
+      id                   = $id
+      name                 = $def.name
+      shortDescription     = [ordered]@{ text = $def.text }
+      defaultConfiguration = [ordered]@{ level = $def.level }
+      helpUri              = "https://github.com/Maulanahb/bloodhound"
+    })
+  }
+  $sarifObj = [ordered]@{
+    '$schema' = "https://json.schemastore.org/sarif-2.1.0.json"
+    version   = "2.1.0"
+    runs      = @(
+      [ordered]@{
+        tool    = [ordered]@{
+          driver = [ordered]@{
+            name           = "Bloodhound"
+            version        = "0.4.0"
+            informationUri = "https://github.com/Maulanahb/bloodhound"
+            rules          = $rules.ToArray()
+          }
+        }
+        results = $results.ToArray()
+      }
+    )
+  }
+  [IO.File]::WriteAllText($Path, ($sarifObj | ConvertTo-Json -Depth 10), $Encoding)
+}
+
 if ([string]::IsNullOrWhiteSpace($Url)) {
   [Console]::Error.WriteLine("Error: -Url must not be empty.")
   exit 2
@@ -105,6 +204,17 @@ if ($bbExe -match '\.(cmd|bat)$') {
     if ((Test-Path -LiteralPath $npmLauncher) -and (Get-Command node -ErrorAction SilentlyContinue)) {
       $bbExe = "node"
       $bbPrefix = @($npmLauncher)
+    } elseif ($shimText -match '(?m)^[ \t]*("([^"]+)"|(\S+\.exe))[ \t]+(.+?)[ \t]+%\*[ \t]*\r?$') {
+      $candExe = if ($Matches[2]) { $Matches[2] } else { $Matches[3] }
+      $tail = $Matches[4]
+      if (Test-Path -LiteralPath $candExe -PathType Leaf) {
+        $tokens = [System.Collections.Generic.List[string]]::new()
+        foreach ($m in [regex]::Matches($tail, '"([^"]*)"|(\S+)')) {
+          $tokens.Add($(if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }))
+        }
+        $bbExe = $candExe
+        $bbPrefix = @($tokens)
+      }
     }
   }
 }
@@ -183,7 +293,8 @@ foreach ($p in $passes) {
 }
 
 $reportPath = Join-Path $resolvedOut "report.json"
-$utf8NoBom = New-Object Text.UTF8Encoding($false)
+$sarifPath  = Join-Path $resolvedOut "report.sarif"
+$utf8NoBom  = New-Object Text.UTF8Encoding($false)
 
 if ($maxRc -ne 0) {
   $errorKind = switch ($maxRc) {
@@ -216,12 +327,16 @@ if ($maxRc -ne 0) {
     screenshots = @()
   }
   [IO.File]::WriteAllText($reportPath, ($errReport | ConvertTo-Json -Depth 6), $utf8NoBom)
+  if ($Sarif) {
+    Write-SarifFile -Path $sarifPath -TargetUrl $Url -Entries @(@{ RuleId = "BH000"; Message = "Audit failed (exit $maxRc): $errMsg" }) -Encoding $utf8NoBom
+  }
 
   [Console]::Error.WriteLine("=== Bloodhound Audit FAILED ===")
   [Console]::Error.WriteLine("URL    : $Url")
   [Console]::Error.WriteLine("Exit   : $maxRc ($errorKind)")
   [Console]::Error.WriteLine("Error  : $errMsg")
   [Console]::Error.WriteLine("Report : $reportPath")
+  if ($Sarif) { [Console]::Error.WriteLine("SARIF  : $sarifPath") }
   exit $maxRc
 }
 
@@ -231,10 +346,16 @@ try {
   $mlRes = $pML.StdOut | ConvertFrom-Json
 } catch {
   [Console]::Error.WriteLine("Error: failed to parse blood-browser JSON output: $($_.Exception.Message)")
+  if ($Sarif) {
+    Write-SarifFile -Path $sarifPath -TargetUrl $Url -Entries @(@{ RuleId = "BH000"; Message = "Audit failed (exit 6): failed to parse JSON output" }) -Encoding $utf8NoBom
+  }
   exit 6
 }
 if ($null -eq $dlRes -or $null -eq $ddRes -or $null -eq $mlRes -or $null -eq $dlRes.data -or $null -eq $dlRes.data.data) {
   [Console]::Error.WriteLine("Error: invalid or empty render JSON envelope from blood-browser")
+  if ($Sarif) {
+    Write-SarifFile -Path $sarifPath -TargetUrl $Url -Entries @(@{ RuleId = "BH000"; Message = "Audit failed (exit 6): invalid render JSON envelope" }) -Encoding $utf8NoBom
+  }
   exit 6
 }
 
@@ -261,7 +382,12 @@ if (-not $NoScreenshots) {
       $screenshots += $dest
     }
   }
-  if (-not $shotsOk) { exit 6 }
+  if (-not $shotsOk) {
+    if ($Sarif) {
+      Write-SarifFile -Path $sarifPath -TargetUrl $Url -Entries @(@{ RuleId = "BH000"; Message = "Audit failed (exit 6): invalid or corrupt PNG capture" }) -Encoding $utf8NoBom
+    }
+    exit 6
+  }
 }
 
 $d  = $dlRes.data.data
@@ -311,12 +437,19 @@ foreach ($k in $noteGroups.Keys) {
 $warnings = [System.Collections.Generic.List[string]]::new()
 if ($dlRes.status -ge 400) { $warnings.Add("HTTP error status $($dlRes.status)") }
 foreach ($w in @($d.warnings)) { if ($w) { $warnings.Add([string]$w) } }
+foreach ($w in @($dd.warnings)) {
+  if ($w -and $w.StartsWith("Low color contrast (dark):")) { $warnings.Add([string]$w) }
+}
 foreach ($w in @($m.warnings)) {
   if ($w -and ($w -like "Horizontal overflow*" -or $w -like "*mobile tap target*")) {
     $warnings.Add([string]$w)
   }
 }
 foreach ($nw in $noteWarnings) { $warnings.Add([string]$nw) }
+
+$lightContrast = $d.a11y.contrast
+$darkContrast  = $dd.a11y.contrast
+$contrastTotal = [int]$lightContrast.failCount + [int]$darkContrast.failCount
 
 $report = [ordered]@{
   ok          = $true
@@ -341,6 +474,11 @@ $report = [ordered]@{
     emptyLinksCount        = $d.a11y.emptyLinksCount
     smallTapTargetsCount   = $m.a11y.smallTapTargetsCount
     smallTapTargetSamples  = $m.a11y.smallTapTargetSamples
+    contrast               = [ordered]@{
+      light          = $lightContrast
+      dark           = $darkContrast
+      totalFailCount = $contrastTotal
+    }
   }
   theme       = [ordered]@{
     respondsToDarkMode = $darkChanged
@@ -356,8 +494,16 @@ $report = [ordered]@{
   screenshots = @($screenshots)
 }
 
-[IO.File]::WriteAllText($reportPath, ($report | ConvertTo-Json -Depth 8), $utf8NoBom)
+[IO.File]::WriteAllText($reportPath, ($report | ConvertTo-Json -Depth 10), $utf8NoBom)
 if (-not (Test-JsonArtifact $reportPath "seo")) { exit 6 }
+
+if ($Sarif) {
+  $sarifEntries = foreach ($w in $warnings) {
+    @{ RuleId = (Get-WarningRuleId $w); Message = $w }
+  }
+  Write-SarifFile -Path $sarifPath -TargetUrl $report.url -Entries @($sarifEntries) -Encoding $utf8NoBom
+  if (-not (Test-JsonArtifact $sarifPath "runs")) { exit 6 }
+}
 
 # Concise, token-light summary
 Write-Host "=== Bloodhound Audit (Parallel Single-Pass) ==="
@@ -365,7 +511,7 @@ Write-Host "URL      : $($report.url) (HTTP $($report.httpStatus))"
 Write-Host "Render   : desktop ${dlMs}ms | dark ${ddMs}ms | mobile ${mlMs}ms"
 Write-Host "Title    : $($d.seo.title) ($($d.seo.titleLength) chars) | lang='$($d.seo.lang)' | robots='$($d.seo.robots)'"
 Write-Host "Headings : h1=$($d.headings.h1Count) total=$($d.headings.totalHeadings) skipped=$($d.headings.skippedLevels.Count)"
-Write-Host "A11y     : imgs=$($d.a11y.totalImages) (no-alt=$($d.a11y.missingAltCount), broken=$($d.a11y.brokenImagesCount)) | btn=$($d.a11y.unlabeledButtonsCount) | input=$($d.a11y.unlabeledInputsCount) | links=$($d.a11y.emptyLinksCount) | small-tap=$($m.a11y.smallTapTargetsCount)"
+Write-Host "A11y     : imgs=$($d.a11y.totalImages) (no-alt=$($d.a11y.missingAltCount), broken=$($d.a11y.brokenImagesCount)) | btn=$($d.a11y.unlabeledButtonsCount) | input=$($d.a11y.unlabeledInputsCount) | links=$($d.a11y.emptyLinksCount) | small-tap=$($m.a11y.smallTapTargetsCount) | contrast-fail=$($lightContrast.failCount)/$($darkContrast.failCount)"
 Write-Host "DarkMode : responds=$darkChanged (light bg='$($d.theme.effectiveBg)' fg='$($d.theme.effectiveFg)' -> dark bg='$($dd.theme.effectiveBg)' fg='$($dd.theme.effectiveFg)')"
 Write-Host "Overflow : desktop=+$($d.layout.overflowPx)px | mobile=+$($m.layout.overflowPx)px"
 if ($m.layout.overflowOffenders.Count -gt 0) {
@@ -374,6 +520,12 @@ if ($m.layout.overflowOffenders.Count -gt 0) {
 if ($m.a11y.smallTapTargetSamples.Count -gt 0) {
   Write-Host "  Small tap targets: $($m.a11y.smallTapTargetSamples -join ', ')"
 }
+if ($contrastTotal -gt 0) {
+  $inv = [Globalization.CultureInfo]::InvariantCulture
+  $lf = (@($lightContrast.failures) | ForEach-Object { "$($_.selector)($(([double]$_.ratio).ToString('0.00', $inv)):1)" }) -join ", "
+  $df = (@($darkContrast.failures)  | ForEach-Object { "$($_.selector)($(([double]$_.ratio).ToString('0.00', $inv)):1)" }) -join ", "
+  Write-Host "  Contrast fails   : light=[$lf] dark=[$df]"
+}
 if ($warnings.Count -eq 0) {
   Write-Host "Warnings : NONE (clean pass)"
 } else {
@@ -381,7 +533,14 @@ if ($warnings.Count -eq 0) {
   foreach ($w in $warnings) { Write-Host "  - $w" }
 }
 Write-Host "Report   : $reportPath"
+if ($Sarif) {
+  Write-Host "SARIF    : $sarifPath"
+}
 if ($screenshots.Count -gt 0) {
   Write-Host "Captures : $($screenshots.Count) PNGs in $resolvedOut"
+}
+if ($FailOnWarnings -and $warnings.Count -gt 0) {
+  Write-Host "FAIL     : $($warnings.Count) warning(s) found (-FailOnWarnings)"
+  exit 1
 }
 exit 0

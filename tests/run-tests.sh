@@ -1,5 +1,5 @@
 #!/bin/sh
-# Offline 13-scenario regression test suite for Bloodhound.
+# Offline 17-scenario regression test suite for Bloodhound.
 # Serves fixtures locally via python3 on an ephemeral port (zero internet dependency).
 set -eu
 
@@ -10,7 +10,9 @@ fixtures_dir="$repo_dir/tests/fixtures"
 command -v blood-browser >/dev/null 2>&1 || { echo "FAIL: blood-browser not found in PATH" >&2; exit 1; }
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found in PATH" >&2; exit 1; }
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/bh-tests.XXXXXX")
+tmpdir=${TMPDIR:-/tmp}
+tmpdir=${tmpdir%/}
+work=$(mktemp -d "$tmpdir/bh-tests.XXXXXX")
 server_pid=""
 cleanup() {
   if [ -n "$server_pid" ]; then
@@ -114,6 +116,7 @@ expect_exit "S2 audit.sh --settle-ms" 2 sh "$scripts_dir/audit.sh" --settle-ms |
 expect_exit "S2 diff.sh --threshold" 2 sh "$scripts_dir/diff.sh" --threshold || s2_ok=0
 expect_exit "S2 diff.sh --viewport" 2 sh "$scripts_dir/diff.sh" --viewport || s2_ok=0
 expect_exit "S2 diff.sh --fail-over" 2 sh "$scripts_dir/diff.sh" --fail-over || s2_ok=0
+expect_exit "S2 diff.sh --ignore" 2 sh "$scripts_dir/diff.sh" --ignore || s2_ok=0
 [ "$s2_ok" -eq 1 ] && pass_msg "S2 missing option values exit 2"
 
 # S3: Unknown flags -> exit 2
@@ -177,12 +180,14 @@ assert r["theme"]["respondsToDarkMode"] is True, r["theme"]
 assert r["theme"]["light"]["bgSource"] == "html", r["theme"]["light"]
 assert r["theme"]["dark"]["bgSource"] == "html", r["theme"]["dark"]
 assert r["theme"]["light"]["effectiveBg"] != r["theme"]["dark"]["effectiveBg"], r["theme"]
+assert r["a11y"]["contrast"]["totalFailCount"] == 0, r["a11y"]["contrast"]
 assert "DarkMode : responds=true" in summary, summary
+assert "contrast-fail=0/0" in summary, summary
 assert "transparent" not in summary.split("DarkMode :")[1].split("\n")[0], summary
 assert "rgba(0, 0, 0, 0)" not in summary.split("DarkMode :")[1].split("\n")[0], summary
 PY
 then
-  pass_msg "S6 clean dark-mode fixture (effective bg, clean warnings, 3 valid PNGs)"
+  pass_msg "S6 clean dark-mode fixture (effective bg, clean contrast/warnings, 3 valid PNGs)"
 else
   fail_msg "S6 clean dark-mode fixture" "rc=$s6_rc out=$(cat "$work/s6.out") err=$(cat "$work/s6.err")"
 fi
@@ -278,6 +283,7 @@ r = json.load(open(sys.argv[1], encoding="utf-8"))
 assert r.get("changedPixels") == 0, r
 assert r.get("exceeded") is False, r
 assert r.get("totalPixels", 0) > 0, r
+assert r.get("comparedPixels") == r.get("totalPixels"), r
 PY
 then
   pass_msg "S11 diff.sh identical pages exit 0 (changedPixels=0)"
@@ -320,6 +326,112 @@ if [ "$s13_rc" -eq 0 ] && grep -q 'Speedup' "$work/s13-bench.out"; then
   pass_msg "S13 install.sh --project/--uninstall + bench.sh --runs 1 smoke"
 else
   fail_msg "S13 install/bench smoke" "rc=$s13_rc bench=$(cat "$work/s13-bench.out" 2>/dev/null || echo missing)"
+fi
+
+# S14: WCAG contrast fixture (light + dark failures, oklch parsing, false-positive immunity)
+s14_dir="$work/s14"
+s14_rc=0
+sh "$scripts_dir/audit.sh" "$base_url/contrast.html" "$s14_dir" > "$work/s14.out" 2> "$work/s14.err" || s14_rc=$?
+if [ "$s14_rc" -eq 0 ] && python3 - "$s14_dir/report.json" "$work/s14.out" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+summary = open(sys.argv[2], encoding="utf-8").read()
+c = r["a11y"]["contrast"]
+lc, dc = c["light"], c["dark"]
+assert lc["failCount"] >= 2, lc
+assert dc["failCount"] >= 1, dc
+assert c["totalFailCount"] == lc["failCount"] + dc["failCount"], c
+lsels = [f["selector"] for f in lc["failures"]]
+dsels = [f["selector"] for f in dc["failures"]]
+assert any("light-low" in s for s in lsels), lsels
+assert any("light-oklch" in s for s in lsels), lsels
+assert any("dark-low" in s for s in dsels), dsels
+# False-positive immunity: disabled, sr-only, gradient, shadowed must NOT fail
+for bad in ("disabled-btn", "sr-only", "gradient-box", "shadowed-text"):
+    assert not any(bad in s for s in lsels), f"false positive {bad} in light: {lsels}"
+    assert not any(bad in s for s in dsels), f"false positive {bad} in dark: {dsels}"
+assert lc["skippedCount"] >= 2, lc
+w = "\n".join(r["warnings"])
+assert "Low color contrast (light):" in w, r["warnings"]
+assert "Low color contrast (dark):" in w, r["warnings"]
+assert "Contrast fails   :" in summary, summary
+PY
+then
+  pass_msg "S14 WCAG contrast fixture (light/dark, oklch, false-positive immunity)"
+else
+  fail_msg "S14 WCAG contrast fixture" "rc=$s14_rc report=$(cat "$s14_dir/report.json" 2>/dev/null || echo missing) err=$(cat "$work/s14.err")"
+fi
+
+# S15: --fail-on-warnings exits 0 on clean, exits 1 on buggy (with valid report.json)
+s15_clean="$work/s15-clean"
+s15_buggy="$work/s15-buggy"
+s15_clean_rc=0
+s15_buggy_rc=0
+sh "$scripts_dir/audit.sh" --no-screenshots --fail-on-warnings "$base_url/clean-dark.html" "$s15_clean" > "$work/s15c.out" 2> "$work/s15c.err" || s15_clean_rc=$?
+sh "$scripts_dir/audit.sh" --no-screenshots --fail-on-warnings --settle-ms 200 "$base_url/buggy.html" "$s15_buggy" > "$work/s15b.out" 2> "$work/s15b.err" || s15_buggy_rc=$?
+if [ "$s15_clean_rc" -eq 0 ] && [ "$s15_buggy_rc" -eq 1 ] && \
+   grep -q 'FAIL     :' "$work/s15b.out" && \
+   python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["ok"] is True and len(r["warnings"]) > 0, r' "$s15_buggy/report.json"; then
+  pass_msg "S15 --fail-on-warnings exit 0 clean / exit 1 buggy"
+else
+  fail_msg "S15 --fail-on-warnings" "clean_rc=$s15_clean_rc buggy_rc=$s15_buggy_rc out=$(cat "$work/s15b.out")"
+fi
+
+# S16: --sarif valid SARIF 2.1.0 (BH016 on contrast, BH000 on unreachable host)
+s16_ok="$work/s16-contrast"
+s16_dead="$work/s16-dead"
+s16_ok_rc=0
+s16_dead_rc=0
+sh "$scripts_dir/audit.sh" --no-screenshots --sarif "$base_url/contrast.html" "$s16_ok" > "$work/s16o.out" 2> "$work/s16o.err" || s16_ok_rc=$?
+sh "$scripts_dir/audit.sh" --sarif --timeout 5000 "http://127.0.0.1:${dead_port}/" "$s16_dead" > "$work/s16d.out" 2> "$work/s16d.err" || s16_dead_rc=$?
+if [ "$s16_ok_rc" -eq 0 ] && [ "$s16_dead_rc" -eq 4 ] && \
+   python3 - "$s16_ok/report.sarif" "$s16_dead/report.sarif" <<'PY'
+import json, sys
+s1 = json.load(open(sys.argv[1], encoding="utf-8"))
+s2 = json.load(open(sys.argv[2], encoding="utf-8"))
+for s in (s1, s2):
+    assert s.get("$schema") == "https://json.schemastore.org/sarif-2.1.0.json", s
+    assert s.get("version") == "2.1.0", s
+    drv = s["runs"][0]["tool"]["driver"]
+    assert drv["name"] == "Bloodhound" and drv["version"] == "0.4.0", drv
+    for res in s["runs"][0]["results"]:
+        loc = res["locations"][0]["physicalLocation"]
+        assert loc["artifactLocation"]["uri"] == "report.json", loc
+        assert loc["region"]["startLine"] == 1, loc
+r1_ids = {r["ruleId"] for r in s1["runs"][0]["results"]}
+assert "BH016" in r1_ids, r1_ids
+r2_res = s2["runs"][0]["results"]
+assert len(r2_res) == 1 and r2_res[0]["ruleId"] == "BH000" and r2_res[0]["level"] == "error", r2_res
+PY
+then
+  pass_msg "S16 --sarif emits valid SARIF 2.1.0 (BH016 contrast + BH000 fatal)"
+else
+  fail_msg "S16 --sarif" "ok_rc=$s16_ok_rc dead_rc=$s16_dead_rc err=$(cat "$work/s16o.err") $(cat "$work/s16d.err")"
+fi
+
+# S17: diff.sh --ignore masks changed region + rejects bad --ignore syntax
+s17_dir="$work/s17"
+s17_rc=0
+s17_bad1=0
+s17_bad2=0
+# diff-a.html / diff-b.html box is margin 40px, 240x240 => x=40,y=40,w=240,h=240
+sh "$scripts_dir/diff.sh" --ignore 40,40,240,240 --fail-over 0 "$base_url/diff-a.html" "$base_url/diff-b.html" "$s17_dir" > "$work/s17.out" 2> "$work/s17.err" || s17_rc=$?
+sh "$scripts_dir/diff.sh" --ignore bad "$base_url/diff-a.html" "$base_url/diff-b.html" "$work/s17-bad1" >/dev/null 2>&1 || s17_bad1=$?
+sh "$scripts_dir/diff.sh" --ignore 0,0,0,10 "$base_url/diff-a.html" "$base_url/diff-b.html" "$work/s17-bad2" >/dev/null 2>&1 || s17_bad2=$?
+if [ "$s17_rc" -eq 0 ] && [ "$s17_bad1" -eq 2 ] && [ "$s17_bad2" -eq 2 ] && \
+   check_png_file "$s17_dir/diff.png" && grep -q 'Ignored  :' "$work/s17.out" && \
+   python3 - "$s17_dir/diff-report.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+assert r.get("changedPixels") == 0, r
+assert r.get("ignoredPixels") == 240 * 240, r
+assert r.get("comparedPixels") == r["totalPixels"] - r["ignoredPixels"], r
+assert r.get("exceeded") is False, r
+PY
+then
+  pass_msg "S17 diff.sh --ignore masks regression (0 changed, bad syntax exit 2)"
+else
+  fail_msg "S17 diff.sh --ignore" "rc=$s17_rc bad1=$s17_bad1 bad2=$s17_bad2 out=$(cat "$work/s17.out") err=$(cat "$work/s17.err")"
 fi
 
 echo "=== Summary: $passed passed, $failed failed ==="

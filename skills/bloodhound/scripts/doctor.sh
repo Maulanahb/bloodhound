@@ -14,7 +14,7 @@ doc_out=$(blood-browser doctor)
 printf '%s\n' "$doc_out"
 
 if printf '%s\n' "$doc_out" | grep -q 'system font files: 0$'; then
-  echo "WARN   : 0 system fonts found! Install fonts: sudo apt-get install -y fonts-liberation fonts-noto-color-emoji"
+  echo "WARN   : 0 system fonts found! Install system fonts (e.g. fonts-liberation on Linux)"
 fi
 
 echo "Smoke  : $(blood-browser text --html '<h1>Blood Browser OK</h1>')"

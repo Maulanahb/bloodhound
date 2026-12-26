@@ -87,7 +87,9 @@ command -v blood-browser >/dev/null 2>&1 || {
 repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 checks_js=$(tr '\r\n' '  ' < "$repo_dir/skills/bloodhound/scripts/audit-checks.js")
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/bb-bench.XXXXXX")
+tmpdir=${TMPDIR:-/tmp}
+tmpdir=${tmpdir%/}
+work=$(mktemp -d "$tmpdir/bb-bench.XXXXXX")
 server_pid=""
 cleanup() {
   if [ -n "$server_pid" ]; then
