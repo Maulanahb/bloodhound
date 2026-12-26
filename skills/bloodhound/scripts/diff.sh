@@ -225,7 +225,7 @@ fi
 command -v blood-browser >/dev/null 2>&1 || { echo "blood-browser not found in PATH." >&2; exit 1; }
 
 mkdir -p "$out_dir"
-out_abs=$(CDPATH= cd -- "$out_dir" && pwd)
+out_abs=$(CDPATH='' cd -- "$out_dir" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/bb-diff.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
@@ -234,7 +234,7 @@ capture_side() {
   _dest=$2
   _err=$3
   if [ -f "$_target" ]; then
-    _src_abs=$(CDPATH= cd -- "$(dirname -- "$_target")" && pwd)/$(basename -- "$_target")
+    _src_abs=$(CDPATH='' cd -- "$(dirname -- "$_target")" && pwd)/$(basename -- "$_target")
     if [ "$_src_abs" != "$_dest" ]; then
       cp "$_target" "$_dest"
     fi
@@ -250,11 +250,11 @@ capture_side() {
 same_left=0
 same_right=0
 if [ -f "$left" ]; then
-  _sl=$(CDPATH= cd -- "$(dirname -- "$left")" && pwd)/$(basename -- "$left")
+  _sl=$(CDPATH='' cd -- "$(dirname -- "$left")" && pwd)/$(basename -- "$left")
   [ "$_sl" = "$out_abs/left.png" ] && same_left=1
 fi
 if [ -f "$right" ]; then
-  _sr=$(CDPATH= cd -- "$(dirname -- "$right")" && pwd)/$(basename -- "$right")
+  _sr=$(CDPATH='' cd -- "$(dirname -- "$right")" && pwd)/$(basename -- "$right")
   [ "$_sr" = "$out_abs/right.png" ] && same_right=1
 fi
 

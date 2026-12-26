@@ -84,7 +84,7 @@ command -v blood-browser >/dev/null 2>&1 || {
   exit 1
 }
 
-repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 checks_js=$(tr '\r\n' '  ' < "$repo_dir/skills/bloodhound/scripts/audit-checks.js")
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/bb-bench.XXXXXX")

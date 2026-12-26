@@ -61,7 +61,7 @@ if [ $# -gt 0 ]; then
   exit 2
 fi
 
-repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 src="$repo_dir/skills/bloodhound"
 [ "$uninstall" -eq 1 ] || [ -f "$src/SKILL.md" ] || { echo "Missing $src/SKILL.md" >&2; exit 1; }
 

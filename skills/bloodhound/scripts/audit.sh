@@ -158,11 +158,11 @@ command -v blood-browser >/dev/null 2>&1 || {
   exit 1
 }
 
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 checks_js=$(tr '\r\n' '  ' < "$script_dir/audit-checks.js")
 
 mkdir -p "$out_dir"
-out_abs=$(CDPATH= cd -- "$out_dir" && pwd)
+out_abs=$(CDPATH='' cd -- "$out_dir" && pwd)
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/bb-audit.XXXXXX")
 trap 'rm -rf "$work"' EXIT

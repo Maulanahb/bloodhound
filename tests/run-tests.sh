@@ -3,7 +3,7 @@
 # Serves fixtures locally via python3 on an ephemeral port (zero internet dependency).
 set -eu
 
-repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 scripts_dir="$repo_dir/skills/bloodhound/scripts"
 fixtures_dir="$repo_dir/tests/fixtures"
 
