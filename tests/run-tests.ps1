@@ -110,6 +110,10 @@ if ($cmd -eq "render") {
     [Console]::Error.WriteLine("blood-browser: page 1: connect_failed: could not connect to host")
     exit 4
   }
+  if (($isMobile -and $target -match "badmobile") -or ($isDark -and $target -match "baddark")) {
+    [Console]::Out.Write('{"data":{}}')
+    exit 0
+  }
   $isBuggy = $target -match "buggy"
   $warnings = @()
   $notes = @()
@@ -152,11 +156,15 @@ if ($cmd -eq "render") {
       layout = [ordered]@{ innerWidth = $(if ($isMobile) { 390 } else { 1280 }); scrollWidth = $(if ($isMobile) { 390 } else { 1280 }); overflowPx = 0; overflowOffenders = @() }
       theme = [ordered]@{ prefersDark = $isDark; rootBg = $effBg; bodyBg = "rgba(0, 0, 0, 0)"; bodyColor = $effFg; effectiveBg = $effBg; effectiveFg = $effFg; bgSource = "html"; colorScheme = "light dark" }
       botSignals = @()
+      observations = @($warnings | ForEach-Object {
+        @{ruleId="BH016";kind="contrast-light";message=$_;evidence=@{count=1;samples=@()}}
+      })
       warnings = $warnings
     }
   }
   if ($hasShots) {
-    $dataObj["screenshot"] = [ordered]@{ content_type = "image/png"; width = 8; height = 8; base64 = $pngB64 }
+    $shotB64 = if ($isMobile -and $target -match "badpng") { "bad" } else { $pngB64 }
+    $dataObj["screenshot"] = [ordered]@{ content_type = "image/png"; width = 8; height = 8; base64 = $shotB64 }
   }
   $envObj = [ordered]@{
     url = $target
@@ -173,11 +181,48 @@ if ($cmd -eq "eval") {
   $harnessArg = $Rest[$Rest.Count - 1]
   $harnessPath = ([Uri]$harnessArg).LocalPath
   $html = [IO.File]::ReadAllText($harnessPath, [Text.Encoding]::UTF8)
-  $regions = @()
-  if ($html -match '<script id="ignore-cfg" type="application/json">(.*?)</script>') {
-    $parsed = $Matches[1] | ConvertFrom-Json
-    if ($null -ne $parsed) { $regions = @($parsed) }
+  if ($html -match '<script id="meta" type="application/json">(.*?)</script>') {
+    # Test the process boundary only. Native parity tests execute the actual JS.
+    $meta = $Matches[1] | ConvertFrom-Json
+    $blocks = foreach ($id in "dl","dd","ml") {
+      if ($html -notmatch ('<script id="' + $id + '" type="application/json">(.*?)</script>')) { exit 6 }
+      if ($Matches[1].Contains("<") -or $Matches[1].Contains($pngB64)) { exit 6 }
+      $Matches[1] | ConvertFrom-Json
+    }
+    $target = $blocks[0].url
+    if ($target -match "nullbundle") { Write-Output "null"; exit 0 }
+    $ids = @()
+    $warnings = @()
+    $passes = @("desktop-light","desktop-dark","mobile-light")
+    if ($target -match "buggy") {
+      $ids = @("BH005","BH016","BH016","BH017")
+      $warnings = @("noindex","light","dark","page did not settle")
+    } elseif ($target -match "mobile|dark|language") {
+      $ids = @("BH006")
+      if ($target -match "mobile") { $ids = @("BH016"); $passes = @("mobile-light") }
+      if ($target -match "dark") { $ids = @("BH014"); $passes = @("desktop-dark") }
+      $warnings = @("one issue")
+    }
+    $findings = @($ids | ForEach-Object { @{ruleId=$_;passes=$passes} })
+    $report = @{
+      ok=$true; schemaVersion="1.0"; findings=$findings; warnings=$warnings
+      screenshots=$meta.screenshots; seo=@{title="2026-01-01T00:00:00Z"}
+      coverage=@{passes=@($blocks | ForEach-Object { @{httpStatus=$_.status} })}
+      a11y=@{contrast=@{totalFailCount=2}}
+    }
+    $sarif = @{version="2.1.0"; runs=@(@{tool=@{driver=@{version=$meta.version}};results=$findings})}
+    $bundle = @{
+      reportJson=($report | ConvertTo-Json -Depth 10 -Compress)
+      sarifJson=($sarif | ConvertTo-Json -Depth 10 -Compress)
+      summary="Mock summary"; warningCount=$warnings.Count
+    }
+    if ($target -match "nocount") { $bundle.Remove("warningCount") }
+    [Console]::Out.Write(($bundle | ConvertTo-Json -Compress))
+    exit 0
   }
+  if ($html -notmatch '<script id="cfg" type="application/json">(.*?)</script>') { exit 6 }
+  $cfg = $Matches[1] | ConvertFrom-Json
+  $regions = @($cfg.ignore)
   $w = 100; $h = 100; $total = $w * $h
   $mode = if (Test-Path -LiteralPath (Join-Path $env:BH_MOCK_STATE "diff-mode.txt")) {
     [IO.File]::ReadAllText((Join-Path $env:BH_MOCK_STATE "diff-mode.txt")).Trim()
@@ -203,12 +248,13 @@ if ($cmd -eq "eval") {
   }
   if ($changed -gt 0) { $box = [ordered]@{ x = 10; y = 10; width = 20; height = 20 } }
   $compared = $total - $ignored
-  $pct = if ($compared -gt 0) { [math]::Round(($changed / $compared) * 100, 2) } else { 0 }
+  $pct = if ($compared -gt 0) { $changed * 100 / $compared } else { 0 }
   $out = [ordered]@{
     width = $w; height = $h; leftSize = "${w}x${h}"; rightSize = "${w}x${h}"; sizeMismatch = $false
     threshold = 10; totalPixels = $total; ignoredRegions = @($regions); ignoredPixels = $ignored
     comparedPixels = $compared; changedPixels = $changed; diffPercent = $pct; changedBox = $box
-    diffPngDataUrl = "data:image/png;base64,$pngB64"
+    exceeded = $cfg.failOver -ne "" -and $pct -gt [double]$cfg.failOver
+    _b64 = $pngB64
   }
   [Console]::Out.Write(($out | ConvertTo-Json -Depth 8 -Compress))
   exit 0
@@ -241,7 +287,15 @@ exit 2
   New-Item -ItemType Directory -Path $projDir -Force | Out-Null
   Set-Location -LiteralPath $projDir
   & $installPs1 -Project | Out-Null
-  $installed = (Test-Path -LiteralPath (Join-Path $projDir ".agents\skills\bloodhound\SKILL.md")) -and (Test-Path -LiteralPath (Join-Path $projDir ".claude\skills\bloodhound\SKILL.md"))
+  $installed = $true
+  foreach ($target in ".agents", ".claude") {
+    $skill = Join-Path $projDir "$target\skills\bloodhound"
+    if (-not (Test-Path -LiteralPath (Join-Path $skill "SKILL.md")) -or
+        -not (Test-Path -LiteralPath (Join-Path $skill "scripts\audit-report.js")) -or
+        -not (Test-Path -LiteralPath (Join-Path $skill "scripts\diff-pixels.js"))) {
+      $installed = $false
+    }
+  }
   & $installPs1 -Project -Uninstall | Out-Null
   $removed = (-not (Test-Path -LiteralPath (Join-Path $projDir ".agents\skills\bloodhound"))) -and (-not (Test-Path -LiteralPath (Join-Path $projDir ".claude\skills\bloodhound")))
   Set-Location -LiteralPath $origLocation
@@ -293,7 +347,7 @@ exit 2
   $cleanRep = Get-Content -LiteralPath (Join-Path $cleanDir "report.json") -Raw | ConvertFrom-Json
   $cleanSarif = Get-Content -LiteralPath (Join-Path $cleanDir "report.sarif") -Raw | ConvertFrom-Json
   if ($cleanRc -eq 0 -and $cleanRep.ok -eq $true -and $cleanRep.warnings.Count -eq 0 -and
-      $cleanSarif.runs[0].tool.driver.version -eq "0.4.0" -and $cleanRep.screenshots.Count -eq 3) {
+      $cleanSarif.runs[0].tool.driver.version -eq "0.5.0" -and $cleanRep.screenshots.Count -eq 3) {
     Pass-Test "audit.ps1 clean (-FailOnWarnings -Sarif -> exit 0)"
   } else {
     Fail-Test "audit.ps1 clean" "rc=$cleanRc warnings=$($cleanRep.warnings.Count) ver=$($cleanSarif.runs[0].tool.driver.version)"
@@ -323,6 +377,49 @@ exit 2
     Pass-Test "audit.ps1 -NoScreenshots writes no PNGs"
   } else {
     Fail-Test "audit.ps1 -NoScreenshots" "rc=$nsRc pngs=$($nsPngs.Count)"
+  }
+
+  # Audit transport must preserve singleton arrays, literal titles and fatal artifacts.
+  $contractDir = Join-Path $tmp "audit #1 50%"
+  $audit = Join-Path $scriptsDir "audit.ps1"
+  foreach ($case in "mobile","dark","language","baddark","badmobile","nullbundle","nocount") {
+    & $audit -Url "https://$case.example/" -OutDir $contractDir -FailOnWarnings -NoScreenshots -Sarif 2>$null | Out-Null
+    $rc = $LASTEXITCODE
+    $raw = [IO.File]::ReadAllText((Join-Path $contractDir "report.json"))
+    $rep = $raw | ConvertFrom-Json
+    $sar = [IO.File]::ReadAllText((Join-Path $contractDir "report.sarif")) | ConvertFrom-Json
+    $expected = @{mobile="BH016"; dark="BH014"; language="BH006"}[$case]
+    if ($expected) {
+      $ok = $rc -eq 1 -and $rep.findings -is [array] -and $rep.findings.Count -eq 1 -and
+        $rep.findings[0].passes -is [array] -and $rep.findings[0].ruleId -eq $expected -and
+        $raw.Contains("2026-01-01T00:00:00Z") -and $sar.runs[0].results[0].ruleId -eq $expected
+    } else {
+      $ok = $rc -eq 6 -and $rep.ok -eq $false -and $rep.exitCode -eq 6 -and $sar.runs[0].results[0].ruleId -eq "BH000"
+    }
+    if ($ok -and !(Get-ChildItem -LiteralPath $contractDir -Filter ".audit-merge*" -Force)) {
+      Pass-Test "audit contract $case"
+    } else {
+      Fail-Test "audit contract $case" "rc=$rc"
+    }
+  }
+
+  # Partial/corrupt PNG on later pass or merge failure must leave zero PNGs behind.
+  $pngFaultDir = Join-Path $tmp "png-fault"
+  & $audit -Url "https://badpng.example/" -OutDir $pngFaultDir -Sarif 2>$null | Out-Null
+  $pngFaultRc = $LASTEXITCODE
+  $pngFaultRep = [IO.File]::ReadAllText((Join-Path $pngFaultDir "report.json")) | ConvertFrom-Json
+  $pngFaultSar = [IO.File]::ReadAllText((Join-Path $pngFaultDir "report.sarif")) | ConvertFrom-Json
+  $pngLeft = @(Get-ChildItem -LiteralPath $pngFaultDir -Filter "*.png" -ErrorAction SilentlyContinue)
+  # Also ensure stale PNGs from an earlier success are cleared on fatal exit 6.
+  & $audit -Url "https://clean.example/" -OutDir $pngFaultDir -Sarif 2>$null | Out-Null
+  & $audit -Url "https://nullbundle.example/" -OutDir $pngFaultDir -Sarif 2>$null | Out-Null
+  $staleFaultRc = $LASTEXITCODE
+  $stalePngLeft = @(Get-ChildItem -LiteralPath $pngFaultDir -Filter "*.png" -ErrorAction SilentlyContinue)
+  if ($pngFaultRc -eq 6 -and $pngFaultRep.ok -eq $false -and $pngFaultSar.runs[0].results[0].ruleId -eq "BH000" -and
+      $pngLeft.Count -eq 0 -and $staleFaultRc -eq 6 -and $stalePngLeft.Count -eq 0) {
+    Pass-Test "audit contract badpng/nullbundle leaves no partial or stale PNGs"
+  } else {
+    Fail-Test "audit contract badpng/nullbundle" "rc=$pngFaultRc pngLeft=$($pngLeft.Count) staleRc=$staleFaultRc stalePngLeft=$($stalePngLeft.Count)"
   }
 
   # 9. diff.ps1 identical, different (-FailOverPercent 1.0), and -Ignore masking (-FailOverPercent 0)

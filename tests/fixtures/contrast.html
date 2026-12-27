@@ -54,6 +54,10 @@
     <div id="gradient-box">Gradient background text</div>
     <p id="shadowed-text">Shadowed low contrast text</p>
   </main>
-  <footer><p>Fixture footer</p></footer>
+  <footer>
+    <div id="rows"></div>
+    <script>document.getElementById("rows").innerHTML = "<p>Row</p>".repeat(155);</script>
+    <p id="late-low" style="color:#eee;background:#fff">Low contrast after row 155</p>
+  </footer>
 </body>
 </html>

@@ -1,31 +1,26 @@
 ---
 name: bloodhound
 description: >-
-  Bloodhound — ultra-light, zero-Chromium web QA, visual regression diffing,
-  token-smart scraping, and budgeted MCP browser workflows powered by Blood
-  Browser (~26 MB binary, ~10 MB RAM, 20 ms launch). Use whenever the user
+  Web QA, visual diffs and structured scraping with Blood Browser. Use when the user
   wants to sniff out responsive/dark-mode/SEO/a11y page bugs, visually diff
   two pages or screenshots without ImageMagick/Playwright, read or scrape
   JS-rendered pages and tables cleanly, crawl URLs in parallel, run
   deterministic `blood-browser run` flows, or drive pages via the
   `blood-browser` MCP server without Chromium overhead or context bloat.
 license: MIT
-compatibility: >-
-  Requires blood-browser CLI. Upstream v0.1.1 officially ships Linux
-  (x86_64, arm64) and macOS (arm64) binaries only. On Windows, install inside
-  WSL2 (e.g., Ubuntu) and expose blood-browser.cmd (wsl.exe -d Ubuntu --exec
-  /home/<user>/.local/bin/blood-browser %*), which Bloodhound's .ps1 scripts
-  unwrap automatically. Zero external runtime dependencies (pure POSIX sh /
-  PowerShell / in-browser JS).
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
 allowed-tools: Bash(blood-browser:*) Bash(*scripts/audit.sh*) Bash(*scripts/diff.sh*) Bash(*scripts/doctor.sh*) Bash(*scripts/audit.ps1*) Bash(*scripts/diff.ps1*) Bash(*scripts/doctor.ps1*) Read
 ---
 
 # Bloodhound — Ultra-Light Web QA, Visual Diff & Scraping
 
-Powered by Blood Browser (~26 MB native binary, ~10 MB RAM, no Chromium).
-Always pick the **lowest-token, lowest-cost mode** first.
+Requires the blood-browser CLI and POSIX sh or PowerShell. Use Linux (x86_64,
+arm64), macOS (arm64), or the Windows WSL2 wrapper below for v0.1.1.
+Check the escalation matrix before choosing a mode.
+Use the smallest output that answers the request. If the user needs specific
+fields, prefer a typed extract. For interactive exploration, refresh MCP refs
+after navigation. Never treat a challenge page or a failed load as valid data.
 
 ## 1. Mode Routing (Pick the Lightest Surface)
 
@@ -38,7 +33,7 @@ Always pick the **lowest-token, lowest-cost mode** first.
 | One-shot click/type + scrape | CLI `--actions` | `blood-browser extract --actions '[{"click":".tab"},{"wait_for":".panel"}]' --spec '{"text":".panel"}' <url>` |
 | Batch crawl many URLs | Parallel CLI | `blood-browser markdown --prefer-markdown --main-only -j 8 <url1> <url2> ...` (ordered JSONL) |
 | Visual + SEO + a11y + dark-mode QA | Parallel audit | Run [scripts/audit.ps1](./scripts/audit.ps1) (Win) or [scripts/audit.sh](./scripts/audit.sh) (Unix/WSL) |
-| Before/after visual regression diff | Visual diff | Run [scripts/diff.ps1](./scripts/diff.ps1) (Win) or [scripts/diff.sh](./scripts/diff.sh) (Unix/WSL) |
+| Before/after visual regression diff | Visual diff | Run [scripts/diff.ps1](./scripts/diff.ps1) or [scripts/diff.sh](./scripts/diff.sh). For **any pixel change**, set both `-Threshold 0 -FailOverPercent 0` or `--threshold 0 --fail-over 0`. |
 | Repeatable multi-step flow (0 LLM tokens/step) | Script runner | `blood-browser run flow.js` (or record via `agent --no-llm --save flow.js`) |
 | Interactive exploratory browsing | MCP server | `goto` → `elements` / `tree` (`limit: 4000`) → `click` / `fill` → `extract` / `markdown` |
 | Playwright / Puppeteer / Selenium | Protocol server | `blood-browser serve --cdp` or `blood-browser serve --webdriver` |
@@ -70,24 +65,33 @@ Never dump raw `html` into context unless explicitly requested. Prefer
 5. **Windows `.cmd` safety**: keep inline `--script` single-line (no newlines)
    or invoke `wsl.exe -d Ubuntu --exec /home/<user>/.local/bin/blood-browser` directly.
 
-## 4. Bundled Zero-Dependency Scripts
+## 4. Bundled Scripts
 
 - **Parallel Single-Pass Page Audit** (3 concurrent `render --outputs screenshot,data`
   loads: Desktop Light 1280×720, Desktop Dark 1280×720, Mobile 390×844; checks
   SEO, `noindex`, headings, broken images, missing `alt`, unlabeled controls,
-  WCAG 2.1 AA color contrast in light & dark including `oklch()` / CSS Color 4,
+  WCAG AA text contrast heuristics in light & dark including `oklch()` / CSS Color 4,
   mobile tap targets `<24px`, horizontal overflow offenders, dark-mode surface
   response, anti-bot interstitials, and deduplicated `notes` / HTTP errors):
   - Windows: `& "<skill-dir>\scripts\audit.ps1" -Url "https://example.com" -OutDir ".\bh-audit" [-NoScreenshots] [-FailOnWarnings] [-Sarif]`
   - Unix/WSL: `"<skill-dir>/scripts/audit.sh" [--no-screenshots] [--fail-on-warnings] [--sarif] "https://example.com" "./bh-audit"`
-  - Exit codes: `0` clean/pass, `1` warnings with `--fail-on-warnings`, `2` invalid args, `4`/`5`/`6` load/timeout/render error (still writes `report.json` + fatal `BH000` `report.sarif` when `--sarif` is set).
-- **Zero-Dep Visual Regression Diff** (uses Blood Browser's built-in 2D Canvas
+  - Exit codes: `0` completed (check findings), `1` any finding with `--fail-on-warnings`, `2` invalid args, `4`/`5`/`6` load/timeout/render or report error (writes `report.json` + fatal `BH000` `report.sarif` when `--sarif` is set).
+  - In `report.json`, check `ok` before reading `findings`. Quote each issue once with its `ruleId`, `kind`, `passes` and a relevant evidence sample. State uncertainty for heuristic checks. Use `coverage.passes` for all three HTTP statuses and contrast counters. The legacy `a11y.contrast.totalFailCount` includes desktop light and dark only.
+- **Visual Regression Diff** (uses Blood Browser's built-in 2D Canvas
   to compare 2 URLs or 2 PNGs, outputting `% diff`, changed bounding box,
   repeatable `--ignore x,y,w,h` cyan hatched mask regions, and magenta `diff.png`
   — zero Node/Python/ImageMagick):
   - Windows: `& "<skill-dir>\scripts\diff.ps1" -Left "https://prod.example" -Right "http://localhost:3000" [-Ignore "x,y,w,h"] [-FailOverPercent 1.0] -OutDir ".\bh-diff"`
   - Unix/WSL: `"<skill-dir>/scripts/diff.sh" [--ignore x,y,w,h]... [--fail-over 1.0] "https://prod.example" "http://localhost:3000" "./bh-diff"`
 - **Host & MCP Diagnostics**: [scripts/doctor.ps1](./scripts/doctor.ps1) / [scripts/doctor.sh](./scripts/doctor.sh).
+
+A clean audit means no implemented check flagged an issue. It does not establish
+WCAG conformance. Report the checked counts and any skipped contrast cases.
+The report lists up to five failures per mode. For very small visual changes,
+read `changedPixels` and `comparedPixels`. The fail-over threshold is a strict
+percentage comparison before display rounding. Zero tolerance fails on any
+changed unmasked pixel above the per-channel threshold. For exact pixel equality
+set both `--threshold 0 --fail-over 0` or `-Threshold 0 -FailOverPercent 0`.
 
 ## 5. Budgeted MCP & Security Guardrails
 

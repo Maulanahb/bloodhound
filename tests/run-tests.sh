@@ -1,5 +1,5 @@
 #!/bin/sh
-# Offline 17-scenario regression test suite for Bloodhound.
+# Offline regression test suite for Bloodhound.
 # Serves fixtures locally via python3 on an ephemeral port (zero internet dependency).
 set -eu
 
@@ -24,6 +24,27 @@ cleanup() {
 trap cleanup EXIT
 
 rm -f /tmp/bh-pwn
+
+# Derive independently failing cases without changing the checked-in fixtures.
+cp -R "$fixtures_dir" "$work/fixtures"
+fixtures_dir="$work/fixtures"
+python3 - "$fixtures_dir" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+clean = (root / "clean-dark.html").read_text(encoding="utf-8")
+
+def variant(name, element, style):
+    page = clean.replace("</main>", element + "</main>").replace("</style>", style + "</style>")
+    (root / (name + ".html")).write_text(page, encoding="utf-8")
+
+variant("mobile", '<p id="price">Price</p>',
+        "@media (max-width: 480px) { #price { color: #eee; background: #fff; } }")
+variant("dark", '<div id="wide"></div>',
+        "@media (prefers-color-scheme: dark) { #wide { width: 1800px; height: 42px; } }")
+(root / "language.html").write_text(clean.replace('<html lang="en">', '<html>'), encoding="utf-8")
+(root / "date.html").write_text(clean.replace("Clean Dark Mode Fixture", "2026-01-01T00:00:00Z"), encoding="utf-8")
+PY
 
 # Start local static fixture server on ephemeral port
 python3 - "$fixtures_dir" "$work/port.txt" <<'PY' &
@@ -176,6 +197,7 @@ r = json.load(open(sys.argv[1], encoding="utf-8"))
 summary = open(sys.argv[2], encoding="utf-8").read()
 assert r.get("ok") is True, r
 assert r.get("warnings") == [], r.get("warnings")
+assert r["a11y"]["emptyLinksCount"] == 0, r["a11y"]
 assert r["theme"]["respondsToDarkMode"] is True, r["theme"]
 assert r["theme"]["light"]["bgSource"] == "html", r["theme"]["light"]
 assert r["theme"]["dark"]["bgSource"] == "html", r["theme"]["dark"]
@@ -204,6 +226,7 @@ joined = "\n".join(w)
 assert "noindex" in joined, w
 assert "h1->h3" in joined, w
 assert r["a11y"]["missingAltCount"] >= 1, r["a11y"]
+assert r["a11y"]["emptyLinksCount"] == 1, r["a11y"]
 assert r["a11y"]["brokenImagesCount"] >= 1, r["a11y"]
 assert r["a11y"]["unlabeledInputsCount"] >= 1, r["a11y"]
 assert any("(placeholder-only)" in s for s in r["a11y"]["unlabeledInputSamples"]), r["a11y"]
@@ -315,11 +338,14 @@ s13_rc=0
 (
   cd "$s13_dir" || exit 1
   sh "$repo_dir/install.sh" --project >/dev/null
-  [ -f "$s13_dir/.agents/skills/bloodhound/SKILL.md" ]
-  [ -f "$s13_dir/.claude/skills/bloodhound/SKILL.md" ]
+  for target in .agents .claude; do
+    installed="$s13_dir/$target/skills/bloodhound"
+    [ -s "$installed/scripts/audit-report.js" ] || exit 1
+    [ -f "$installed/SKILL.md" ] && [ -s "$installed/scripts/diff-pixels.js" ] || exit 1
+  done
   sh "$repo_dir/install.sh" --project --uninstall >/dev/null
-  [ ! -e "$s13_dir/.agents/skills/bloodhound" ]
-  [ ! -e "$s13_dir/.claude/skills/bloodhound" ]
+  [ ! -e "$s13_dir/.agents/skills/bloodhound" ] || exit 1
+  [ ! -e "$s13_dir/.claude/skills/bloodhound" ] || exit 1
   sh "$repo_dir/bench/bench.sh" --runs 1 "$base_url/clean-dark.html" > "$work/s13-bench.out"
 ) || s13_rc=$?
 if [ "$s13_rc" -eq 0 ] && grep -q 'Speedup' "$work/s13-bench.out"; then
@@ -346,6 +372,9 @@ dsels = [f["selector"] for f in dc["failures"]]
 assert any("light-low" in s for s in lsels), lsels
 assert any("light-oklch" in s for s in lsels), lsels
 assert any("dark-low" in s for s in dsels), dsels
+for mode in (lc, dc):
+    assert mode["checkedCount"] > 150, mode
+    assert any("late-low" in f["selector"] for f in mode["failures"]), mode
 # False-positive immunity: disabled, sr-only, gradient, shadowed must NOT fail
 for bad in ("disabled-btn", "sr-only", "gradient-box", "shadowed-text"):
     assert not any(bad in s for s in lsels), f"false positive {bad} in light: {lsels}"
@@ -393,7 +422,7 @@ for s in (s1, s2):
     assert s.get("$schema") == "https://json.schemastore.org/sarif-2.1.0.json", s
     assert s.get("version") == "2.1.0", s
     drv = s["runs"][0]["tool"]["driver"]
-    assert drv["name"] == "Bloodhound" and drv["version"] == "0.4.0", drv
+    assert drv["name"] == "Bloodhound" and drv["version"] == "0.5.0", drv
     for res in s["runs"][0]["results"]:
         loc = res["locations"][0]["physicalLocation"]
         assert loc["artifactLocation"]["uri"] == "report.json", loc
@@ -434,5 +463,36 @@ else
   fail_msg "S17 diff.sh --ignore" "rc=$s17_rc bad1=$s17_bad1 bad2=$s17_bad2 out=$(cat "$work/s17.out") err=$(cat "$work/s17.err")"
 fi
 
+# S18: mask all but a 4x4 corner of the changed box. Rounded to two decimals this is 0%.
+s18_rc=0
+sh "$scripts_dir/diff.sh" --ignore 40,40,236,240 --ignore 276,40,4,236 --fail-over 0 \
+  "$s17_dir/left.png" "$s17_dir/right.png" "$work/s18" > "$work/s18.out" 2> "$work/s18.err" || s18_rc=$?
+if [ "$s18_rc" -eq 1 ] && python3 - "$work/s18/diff-report.json" <<'PY'
+import json, math, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+assert r["changedPixels"] == 16 and r["exceeded"] is True, r
+assert math.isclose(r["diffPercent"], 1600 / r["comparedPixels"]), r
+PY
+then
+  pass_msg "S18 zero tolerance detects a 4x4 change after masking"
+else
+  fail_msg "S18 sub-0.005% diff" "rc=$s18_rc out=$(cat "$work/s18.out") err=$(cat "$work/s18.err")"
+fi
+
+# S19: 240x240 pixels out of 1280x720 is exactly 6.25%.
+if expect_exit "S19 threshold equality" 0 sh "$scripts_dir/diff.sh" --threshold 0 --fail-over 6.25 \
+  "$s17_dir/left.png" "$s17_dir/right.png" "$work/s19" && \
+  python3 - "$work/s19/diff-report.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+assert r["diffPercent"] == 6.25 and r["exceeded"] is False and r["threshold"] == 0, r
+PY
+then
+  pass_msg "S19 equal percentage is allowed"
+else
+  fail_msg "S19 threshold equality" "expected 6.25% to pass"
+fi
+
+python3 "$repo_dir/tests/audit-contract.py" "$base_url" "$work" "$dead_port"
 echo "=== Summary: $passed passed, $failed failed ==="
 [ "$failed" -eq 0 ]

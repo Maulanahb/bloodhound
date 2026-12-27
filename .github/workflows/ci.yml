@@ -91,8 +91,8 @@ jobs:
           assert len(set(versions.values())) == 1, f"Version mismatch: {versions}"
           ver = skill_ver
           # Confirm SARIF driver version matches manifest version in audit.sh and audit.ps1
-          assert f'"version": "{ver}"' in (root / "skills/bloodhound/scripts/audit.sh").read_text(encoding="utf-8")
-          assert f'version        = "{ver}"' in (root / "skills/bloodhound/scripts/audit.ps1").read_text(encoding="utf-8")
+          assert f'version="{ver}"' in (root / "skills/bloodhound/scripts/audit.sh").read_text(encoding="utf-8")
+          assert f'$auditVersion = "{ver}"' in (root / "skills/bloodhound/scripts/audit.ps1").read_text(encoding="utf-8")
           print("Versions OK:", versions)
 
           # agentskills.io allowed-tools must be a space-separated string, not a YAML list
@@ -125,7 +125,11 @@ jobs:
           print("Relative markdown links OK:", len(md_files), "files checked")
           PY
 
-      - name: Run 17-scenario offline regression suite
+      - name: Require native PowerShell for audit parity on Linux
+        if: runner.os == 'Linux'
+        run: command -v pwsh
+
+      - name: Run offline regression and report contract tests
         run: sh tests/run-tests.sh
 
   windows:
